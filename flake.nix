@@ -88,7 +88,7 @@
               mypy
               nodejs_22
               git
-              (import ./nix/firecracker.nix pkgs)
+              firecracker
               e2fsprogs
               iproute2
               nftables
