@@ -9,8 +9,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import traceback
 from collections import deque
 from collections.abc import Awaitable, Callable
+from pathlib import PurePath
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -139,19 +141,21 @@ class JsonRpcPeer:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            if isinstance(exc, RpcError):
+                error = {"code": exc.code, "data": exc.data, "message": str(exc)}
+            else:
+                frame = traceback.extract_tb(exc.__traceback__)[-1]
+                # Raw exception text can include credentials or request contents.
+                error = {
+                    "code": -32603,
+                    "data": None,
+                    "message": (
+                        f"request handler failed ({type(exc).__name__} at "
+                        f"{PurePath(frame.filename).name}:{frame.lineno} in {frame.name})"
+                    ),
+                }
             with contextlib.suppress(ConnectionError, BrokenPipeError, TimeoutError):
-                await self._write(
-                    {
-                        "id": message["id"],
-                        "error": {
-                            "code": exc.code if isinstance(exc, RpcError) else -32603,
-                            "data": exc.data if isinstance(exc, RpcError) else None,
-                            "message": str(exc)
-                            if isinstance(exc, RpcError)
-                            else "request handler failed",
-                        },
-                    }
-                )
+                await self._write({"id": message["id"], "error": error})
 
     def _fail(self, failure: BaseException) -> None:
         self.failure = failure

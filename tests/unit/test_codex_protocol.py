@@ -31,6 +31,8 @@ async def test_rpc_out_of_order_server_requests_and_disconnect(tmp_path: Path) -
     async def handler(method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method == "fail":
             raise RpcError(42, "expected failure")
+        if method == "unexpected":
+            raise RuntimeError(params["secret"])
         if method == "slow":
             await asyncio.sleep(0.03)
         return {"method": method, **params}
@@ -54,6 +56,12 @@ async def test_rpc_out_of_order_server_requests_and_disconnect(tmp_path: Path) -
             assert (await peers[0].request("host-refresh"))["method"] == "host-refresh"
             with pytest.raises(RpcError, match="expected failure"):
                 await client.request("fail")
+            with pytest.raises(
+                RpcError, match=r"RuntimeError at test_codex_protocol\.py:\d+ in handler"
+            ) as failure:
+                await client.request("unexpected", {"secret": "private detail"})
+            assert failure.value.code == -32603
+            assert "private detail" not in str(failure.value)
             pending = asyncio.create_task(client.request("slow"))
             await asyncio.sleep(0)
             await peers[0].close()
