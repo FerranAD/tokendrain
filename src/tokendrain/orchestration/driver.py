@@ -327,6 +327,14 @@ class RealSession:
                     f"Codex account/rateLimits/read failed ({error.code}): {error}"
                 )
             )
+            if "error sending request" in str(error):
+                try:
+                    async with asyncio.timeout(2):
+                        network = await self.guest.request("network_status")
+                except (RpcError, OSError, TimeoutError):
+                    await self.log("Guest network status unavailable.")
+                else:
+                    await self.log(self.redactor.redact(f"Guest network status: {network}"))
             return []
 
     async def _rotate(

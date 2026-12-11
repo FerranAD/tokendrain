@@ -12,6 +12,14 @@ from tokendrain.codex import RpcError
 from tokendrain_guestd.daemon import GuestDaemon
 
 
+async def test_guest_network_status(tmp_path: Path) -> None:
+    guest = GuestDaemon(tmp_path, tmp_path, tmp_path)
+    status = await guest.handle("network_status", {})
+    assert "lo" in status["interfaces"]
+    assert isinstance(status["ipv4_default_route"], bool)
+    assert isinstance(status["nameservers"], list)
+
+
 @pytest.fixture
 def fake_codex(tmp_path: Path) -> Path:
     executable = tmp_path / "fake-codex"

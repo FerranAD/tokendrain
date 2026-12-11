@@ -364,6 +364,22 @@ class GuestDaemon:
             return {}
         if method == "ping":
             return {"version": 1, "ready": True}
+        if method == "network_status":
+            routes = await asyncio.to_thread(Path("/proc/net/route").read_text)
+            resolver = ""
+            with contextlib.suppress(FileNotFoundError):
+                resolver = await asyncio.to_thread(Path("/etc/resolv.conf").read_text)
+            return {
+                "interfaces": [name for _, name in socket.if_nameindex()],
+                "ipv4_default_route": any(
+                    line.split()[1] == "00000000" for line in routes.splitlines()[1:]
+                ),
+                "nameservers": [
+                    line.split()[1]
+                    for line in resolver.splitlines()
+                    if len(line.split()) >= 2 and line.split()[0] == "nameserver"
+                ],
+            }
         if method in {"guest_info", "codex_status"}:
             return {
                 "version": 1,
