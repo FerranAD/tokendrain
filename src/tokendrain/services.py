@@ -32,6 +32,7 @@ from tokendrain.domain import (
     ProjectCreate,
     ProjectPatch,
     RunReport,
+    RunStopConditions,
     RunTemplate,
     TaskMutation,
     UsageWindow,
@@ -469,6 +470,23 @@ class RunService:
             await db.execute(text("BEGIN IMMEDIATE"))
             run_id = await self.create_run_in(db, template)
         await self.events.publish("run.created", run_id=run_id)
+        return await self.get(run_id)
+
+    async def set_stop_conditions(self, run_id: str, changes: RunStopConditions) -> dict[str, Any]:
+        async with self.sessions.begin() as db:
+            await db.execute(text("BEGIN IMMEDIATE"))
+            run = await db.get(Run, run_id)
+            if run is None:
+                raise LookupError("Run not found")
+            if run.status not in {"queued", "running"} or run.cancel_requested:
+                raise ValueError("Only active runs can change stop conditions")
+            if any(rule.kind == "deadline" for rule in changes.stop_conditions):
+                raise ValueError("Reset deadlines are set by the automation that started the run")
+            run.stop_conditions = [
+                *(rule for rule in run.stop_conditions if rule["kind"] == "deadline"),
+                *(rule.model_dump(mode="json") for rule in changes.stop_conditions),
+            ]
+        await self.events.publish("run.stop_conditions_updated", run_id=run_id)
         return await self.get(run_id)
 
     async def executions(

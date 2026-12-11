@@ -5,7 +5,7 @@ import { ModelSelector } from './model-selector';
 import { confirmDiscardChanges, UnsavedNotice, useUnsavedChanges } from './drafts';
 import { ActivityTimeline } from './activity';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { mutate, useAction, useEvents, useResource } from './api';
 import type {
   ProjectGitHub,
@@ -200,6 +200,229 @@ function GitHubRunWarning({ id }: { id: string }) {
   ) : null;
 }
 
+function StopConditionsEditor({
+  conditions,
+  setConditions,
+  numbered = false,
+}: {
+  conditions: StopCondition[];
+  setConditions: Dispatch<SetStateAction<StopCondition[]>>;
+  numbered?: boolean;
+}) {
+  const usage = useResource<UsageWindow[]>('/usage');
+  const toggleCondition = (kind: 'provider_limit' | 'project_completed', checked: boolean) =>
+    setConditions((old) =>
+      checked
+        ? [...old.filter((item) => item.kind !== kind), { kind }]
+        : old.filter((item) => item.kind !== kind),
+    );
+  const elapsed = conditions.find((condition) => condition.kind === 'elapsed');
+  const observed =
+    usage.data?.filter((window) => window.window_minutes != null && window.window_minutes > 0) ??
+    [];
+  const unavailable = conditions.filter(
+    (condition) =>
+      condition.kind === 'usage' && !observed.some((window) => sameWindow(condition, window)),
+  );
+  return (
+    <section className="panel builder-limits">
+      <h2>{numbered && <span className="step-number">2</span>} When to stop</h2>
+      <p className="muted">The first condition reached stops the run.</p>
+      <ErrorNotice error={usage.error} />
+      <div className="conditions">
+        {observed.map((window, index) => {
+          const condition = conditions.find((item) => sameWindow(item, window));
+          return (
+            <div className="condition-row" key={`${window.limit_id}-${index}`}>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={!!condition}
+                  onChange={(e) =>
+                    setConditions((old) =>
+                      e.target.checked
+                        ? [
+                            ...old,
+                            {
+                              kind: 'usage',
+                              limit_id: window.limit_id,
+                              window_minutes: window.window_minutes!,
+                              used_percent: 95,
+                            },
+                          ]
+                        : old.filter((item) => !sameWindow(item, window)),
+                    )
+                  }
+                />
+                <span>
+                  {window.name || window.limit_id} · {duration(window.window_minutes)} window
+                  reaches
+                  <small className="condition-observation">
+                    {window.used_percent.toFixed(1)}% used now
+                    {window.resets_at && ` · Resets ${date(window.resets_at)}`}
+                  </small>
+                </span>
+              </label>
+              <label className="number-inline">
+                <span className="sr-only">Usage threshold percent</span>
+                <NumberInput
+                  min={1}
+                  max={100}
+                  step={0.1}
+                  required={!!condition}
+                  disabled={!condition}
+                  value={condition?.kind === 'usage' ? condition.used_percent : 95}
+                  onValueChange={(value) =>
+                    setConditions((old) =>
+                      old.map((item) =>
+                        sameWindow(item, window) ? { ...item, used_percent: value } : item,
+                      ),
+                    )
+                  }
+                />
+                <span>% used</span>
+              </label>
+            </div>
+          );
+        })}
+        {!observed.length && (
+          <p className="small muted">
+            Usage rules become available after your agent reports the account’s usage windows. You
+            can use a runtime limit in the meantime.
+          </p>
+        )}
+        {unavailable.map((condition, index) => (
+          <div className="condition-row" key={index}>
+            <span>
+              {conditionLabel(condition)}{' '}
+              <span className="muted small">(not currently observed)</span>
+            </span>
+            {condition.kind === 'usage' && (
+              <label className="number-inline">
+                <span className="sr-only">Usage threshold percent</span>
+                <NumberInput
+                  min={1}
+                  max={100}
+                  step={0.1}
+                  required
+                  value={condition.used_percent}
+                  onValueChange={(value) =>
+                    setConditions((old) =>
+                      old.map((item) =>
+                        item === condition ? { ...condition, used_percent: value } : item,
+                      ),
+                    )
+                  }
+                />
+                <span>% used</span>
+              </label>
+            )}
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => setConditions((old) => old.filter((item) => item !== condition))}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+        <div className="condition-row">
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={!!elapsed}
+              onChange={(e) =>
+                setConditions((old) =>
+                  e.target.checked
+                    ? [
+                        ...old.filter((item) => item.kind !== 'elapsed'),
+                        { kind: 'elapsed', seconds: 14400 },
+                      ]
+                    : old.filter((item) => item.kind !== 'elapsed'),
+                )
+              }
+            />
+            <span>Elapsed runtime reaches</span>
+          </label>
+          <label className="number-inline">
+            <span className="sr-only">Runtime limit in hours</span>
+            <NumberInput
+              min={0.0167}
+              max={168}
+              step="any"
+              disabled={!elapsed}
+              required={!!elapsed}
+              value={elapsed?.kind === 'elapsed' ? elapsed.seconds / 3600 : 4}
+              onValueChange={(value) =>
+                setConditions((old) =>
+                  old.map((item) =>
+                    item.kind === 'elapsed'
+                      ? {
+                          kind: 'elapsed',
+                          seconds: Math.round(value * 3600),
+                        }
+                      : item,
+                  ),
+                )
+              }
+            />
+            <span>hours</span>
+          </label>
+        </div>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={conditions.some((item) => item.kind === 'provider_limit')}
+            onChange={(e) => toggleCondition('provider_limit', e.target.checked)}
+          />
+          <span>Provider usage limit prevents further work</span>
+        </label>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={conditions.some((item) => item.kind === 'project_completed')}
+            onChange={(e) => toggleCondition('project_completed', e.target.checked)}
+          />
+          <span>Project is complete</span>
+        </label>
+      </div>
+    </section>
+  );
+}
+
+function EditRunStopConditions({ run, close }: { run: Run; close: () => void }) {
+  const [conditions, setConditions] = useState<StopCondition[]>(
+    run.stop_conditions.filter((condition) => condition.kind !== 'deadline'),
+  );
+  const action = useAction();
+  return (
+    <form
+      className="run-builder"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (conditions.length)
+          void action.run(async () => {
+            await mutate(`/runs/${run.id}/stop-conditions`, 'PATCH', {
+              stop_conditions: conditions,
+            });
+            close();
+          });
+      }}
+    >
+      <StopConditionsEditor conditions={conditions} setConditions={setConditions} />
+      <ActionNotice {...action} />
+      <div className="run-submit">
+        <button type="button" className="quiet" disabled={action.busy} onClick={close}>
+          Cancel
+        </button>
+        <button className="primary" disabled={action.busy || !conditions.length}>
+          {action.busy ? 'Saving…' : 'Save stop conditions'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export function RunBuilder({
   initial,
   selectedProject,
@@ -218,7 +441,6 @@ export function RunBuilder({
   usageTarget?: { window_minutes: number; limit_id: string | null };
 }) {
   const projects = useResource<Project[]>('/projects');
-  const usage = useResource<UsageWindow[]>('/usage');
   const agent = useResource<AgentStatus>('/agent');
   const [configs, setConfigs] = useState<ProjectConfig[]>(initial?.projects ?? []);
   const [conditions, setConditions] = useState<StopCondition[]>(
@@ -307,20 +529,6 @@ export function RunBuilder({
           ]
         : old.filter((item) => item.project_id !== project.id),
     );
-  const toggleCondition = (kind: 'provider_limit' | 'project_completed', checked: boolean) =>
-    setConditions((old) =>
-      checked
-        ? [...old.filter((item) => item.kind !== kind), { kind }]
-        : old.filter((item) => item.kind !== kind),
-    );
-  const elapsed = conditions.find((condition) => condition.kind === 'elapsed');
-  const observed =
-    usage.data?.filter((window) => window.window_minutes != null && window.window_minutes > 0) ??
-    [];
-  const unavailable = conditions.filter(
-    (condition) =>
-      condition.kind === 'usage' && !observed.some((window) => sameWindow(condition, window)),
-  );
   return (
     <form
       className="run-builder"
@@ -416,170 +624,7 @@ export function RunBuilder({
           <div className="builder-timing">{children}</div>
         </div>
         <div className="builder-side">
-          <section className="panel builder-limits">
-            <h2>
-              <span className="step-number">2</span> When to stop
-            </h2>
-            <p className="muted">The first condition reached stops the run.</p>
-            <ErrorNotice error={usage.error} />
-            <div className="conditions">
-              {observed.map((window, index) => {
-                const condition = conditions.find((item) => sameWindow(item, window));
-                return (
-                  <div className="condition-row" key={`${window.limit_id}-${index}`}>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={!!condition}
-                        onChange={(e) =>
-                          setConditions((old) =>
-                            e.target.checked
-                              ? [
-                                  ...old,
-                                  {
-                                    kind: 'usage',
-                                    limit_id: window.limit_id,
-                                    window_minutes: window.window_minutes!,
-                                    used_percent: 95,
-                                  },
-                                ]
-                              : old.filter((item) => !sameWindow(item, window)),
-                          )
-                        }
-                      />
-                      <span>
-                        {window.name || window.limit_id} · {duration(window.window_minutes)} window
-                        reaches
-                        <small className="condition-observation">
-                          {window.used_percent.toFixed(1)}% used now
-                          {window.resets_at && ` · Resets ${date(window.resets_at)}`}
-                        </small>
-                      </span>
-                    </label>
-                    <label className="number-inline">
-                      <span className="sr-only">Usage threshold percent</span>
-                      <NumberInput
-                        min={1}
-                        max={100}
-                        step={0.1}
-                        required={!!condition}
-                        disabled={!condition}
-                        value={condition?.kind === 'usage' ? condition.used_percent : 95}
-                        onValueChange={(value) =>
-                          setConditions((old) =>
-                            old.map((item) =>
-                              sameWindow(item, window) ? { ...item, used_percent: value } : item,
-                            ),
-                          )
-                        }
-                      />
-                      <span>% used</span>
-                    </label>
-                  </div>
-                );
-              })}
-              {!observed.length && (
-                <p className="small muted">
-                  Usage rules become available after your agent reports the account’s usage windows.
-                  You can use a runtime limit in the meantime.
-                </p>
-              )}
-              {unavailable.map((condition, index) => (
-                <div className="condition-row" key={index}>
-                  <span>
-                    {conditionLabel(condition)}{' '}
-                    <span className="muted small">(not currently observed)</span>
-                  </span>
-                  {condition.kind === 'usage' && (
-                    <label className="number-inline">
-                      <span className="sr-only">Usage threshold percent</span>
-                      <NumberInput
-                        min={1}
-                        max={100}
-                        step={0.1}
-                        required
-                        value={condition.used_percent}
-                        onValueChange={(value) =>
-                          setConditions((old) =>
-                            old.map((item) =>
-                              item === condition ? { ...condition, used_percent: value } : item,
-                            ),
-                          )
-                        }
-                      />
-                      <span>% used</span>
-                    </label>
-                  )}
-                  <button
-                    type="button"
-                    className="quiet"
-                    onClick={() => setConditions((old) => old.filter((item) => item !== condition))}
-                  >
-                    Remove
-                  </button>
-                </div>
-              ))}
-              <div className="condition-row">
-                <label className="checkbox">
-                  <input
-                    type="checkbox"
-                    checked={!!elapsed}
-                    onChange={(e) =>
-                      setConditions((old) =>
-                        e.target.checked
-                          ? [
-                              ...old.filter((item) => item.kind !== 'elapsed'),
-                              { kind: 'elapsed', seconds: 14400 },
-                            ]
-                          : old.filter((item) => item.kind !== 'elapsed'),
-                      )
-                    }
-                  />
-                  <span>Elapsed runtime reaches</span>
-                </label>
-                <label className="number-inline">
-                  <span className="sr-only">Runtime limit in hours</span>
-                  <NumberInput
-                    min={0.0167}
-                    max={168}
-                    step="any"
-                    disabled={!elapsed}
-                    required={!!elapsed}
-                    value={elapsed?.kind === 'elapsed' ? elapsed.seconds / 3600 : 4}
-                    onValueChange={(value) =>
-                      setConditions((old) =>
-                        old.map((item) =>
-                          item.kind === 'elapsed'
-                            ? {
-                                kind: 'elapsed',
-                                seconds: Math.round(value * 3600),
-                              }
-                            : item,
-                        ),
-                      )
-                    }
-                  />
-                  <span>hours</span>
-                </label>
-              </div>
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={conditions.some((item) => item.kind === 'provider_limit')}
-                  onChange={(e) => toggleCondition('provider_limit', e.target.checked)}
-                />
-                <span>Provider usage limit prevents further work</span>
-              </label>
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={conditions.some((item) => item.kind === 'project_completed')}
-                  onChange={(e) => toggleCondition('project_completed', e.target.checked)}
-                />
-                <span>Project is complete</span>
-              </label>
-            </div>
-          </section>
+          <StopConditionsEditor conditions={conditions} setConditions={setConditions} numbered />
           <section className="panel builder-policy">
             <h3>At the usage boundary</h3>
             <div className="threshold-options">
@@ -640,6 +685,7 @@ export function RunPage({ id }: { id: string }) {
   const { events, connected } = useEvents();
   const action = useAction();
   const [tab, setTab] = useState<'executions' | 'events'>();
+  const [editingConditions, setEditingConditions] = useState(false);
   const log = useMemo(() => {
     const collected = [...(history.data ?? []), ...events.filter((event) => event.run_id === id)];
     const seen = new Set<string>();
@@ -733,8 +779,16 @@ export function RunPage({ id }: { id: string }) {
               {conditionLabel(condition)}
             </span>
           ))}
+          {!terminal.has(data.status) && !data.cancel_requested && !editingConditions && (
+            <button type="button" className="quiet" onClick={() => setEditingConditions(true)}>
+              Edit stop conditions
+            </button>
+          )}
         </div>
       </section>
+      {editingConditions && !terminal.has(data.status) && !data.cancel_requested && (
+        <EditRunStopConditions run={data} close={() => setEditingConditions(false)} />
+      )}
       {!!usage.data?.length && (
         <div className="run-usage">
           <UsageCards windows={usage.data} />

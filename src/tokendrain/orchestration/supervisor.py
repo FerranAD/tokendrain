@@ -228,7 +228,9 @@ class Supervisor:
             elapsed_before = max(0.0, (utcnow() - run_started).total_seconds())
             clock_started = time.monotonic()
             project_id, run_id = project.id, run.id
-            policy = TypeAdapter(list[StopCondition]).validate_python(run.stop_conditions)
+            policy_adapter = TypeAdapter(list[StopCondition])
+            saved_conditions = run.stop_conditions
+            policy = policy_adapter.validate_python(saved_conditions)
             deadlines = [rule for rule in policy if isinstance(rule, DeadlineStop)]
             previous_report, _ = await latest_checkpoint(db, project_id)
             integration = await db.get(ProjectGitHub, project_id)
@@ -287,6 +289,14 @@ class Supervisor:
             await self.runs.observe(value, execution_id)
             windows = value
 
+        async def refresh_policy() -> None:
+            nonlocal policy, saved_conditions
+            async with self.sessions() as db:
+                conditions = await db.scalar(select(Run.stop_conditions).where(Run.id == run_id))
+            if conditions is not None and conditions != saved_conditions:
+                policy = policy_adapter.validate_python(conditions)
+                saved_conditions = conditions
+
         async def check_boundary(observed: list[UsageWindow] | None = None) -> None:
             nonlocal termination_reason, termination_detail
             deadline_reason = stop_reason(deadlines, [], elapsed())
@@ -294,6 +304,10 @@ class Supervisor:
                 return
             if not deadline_reason and (budget.is_set() or grace_started):
                 return
+            if not deadline_reason:
+                await refresh_policy()
+                if budget.is_set() or grace_started:
+                    return
             boundary_windows = observed if observed is not None else windows
             reason = deadline_reason or stop_reason(policy, boundary_windows, elapsed())
             if not reason:
@@ -427,6 +441,7 @@ class Supervisor:
                     await self.runs.transition(execution_id, ExecutionState.PREPARING)
                     if cancel.is_set():
                         raise asyncio.CancelledError
+                    await refresh_policy()
                     if reason := stop_reason(policy, [], elapsed()):
                         raise BudgetReached(reason)
                     if cancel.is_set():
@@ -439,6 +454,7 @@ class Supervisor:
                             )
                         runtime_values[secret.name] = value.decode()
                     redactor.replace_values(list(runtime_values.values()))
+                    await refresh_policy()
                     if reason := stop_reason(policy, [], elapsed()):
                         raise BudgetReached(reason)
                     # Fail closed before booting a writable guest. The callback also

@@ -81,6 +81,7 @@ export interface Execution {
 export interface Run {
   id: string;
   status: string;
+  cancel_requested?: boolean;
   created_at: string;
   started_at?: string | null;
   finished_at?: string | null;

@@ -27,6 +27,7 @@ from tokendrain.domain import (
     ProjectCreate,
     ProjectPatch,
     RunReport,
+    RunStopConditions,
     RunTemplate,
     TaskMutation,
     UsageStop,
@@ -477,6 +478,35 @@ async def test_hard_limit_interrupts_active_work_without_finalization(harness: H
     assert execution["threshold_mode"] == "hard" and execution["interrupted"]
     assert execution["report"] is None
     assert not harness.vm.handles and harness.session.closed
+
+
+async def test_editing_stop_condition_interrupts_active_turn(harness: Harness) -> None:
+    deadline = DeadlineStop(at=utcnow() + timedelta(hours=1))
+    _, run_id, execution_id = await harness.run([deadline, ElapsedStop(seconds=3600)])
+    async with harness.sessions.begin() as db:
+        run = await db.get(Run, run_id)
+        assert run
+        run.threshold_mode = "hard"
+        run.started_at = utcnow() - timedelta(seconds=10)
+    harness.session.wait_until_cancel = True
+    work = asyncio.create_task(harness.supervisor.execute(execution_id, asyncio.Event()))
+    try:
+        await asyncio.wait_for(harness.session.started.wait(), 3)
+        change = RunStopConditions(stop_conditions=[ElapsedStop(seconds=5)])
+        updated = await harness.runs.set_stop_conditions(run_id, change)
+        assert updated["stop_conditions"] == [
+            deadline.model_dump(mode="json"),
+            change.stop_conditions[0].model_dump(mode="json"),
+        ]
+        await asyncio.wait_for(work, 3)
+        result = await harness.runs.get(run_id)
+        assert result["executions"][0]["termination_reason"] == "runtime_limit"
+        with pytest.raises(ValueError, match="Only active runs"):
+            await harness.runs.set_stop_conditions(run_id, change)
+    finally:
+        if not work.done():
+            work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
 
 
 async def test_graceful_limit_wraps_up_once_and_retains_checkpoint(harness: Harness) -> None:

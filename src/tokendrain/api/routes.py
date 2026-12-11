@@ -56,6 +56,7 @@ from tokendrain.domain import (
     TERMINAL,
     ProjectCreate,
     ProjectPatch,
+    RunStopConditions,
     RunTemplate,
     ScheduleInput,
     TaskMutation,
@@ -391,6 +392,11 @@ async def create_run(request: Request, body: RunTemplate) -> Any:
 @router.get(API + "/runs/{run_id}")
 async def run(request: Request, run_id: str) -> Any:
     return encoded(await current(request).runs.get(run_id))
+
+
+@router.patch(API + "/runs/{run_id}/stop-conditions")
+async def run_stop_conditions(request: Request, run_id: str, changes: RunStopConditions) -> Any:
+    return encoded(await current(request).runs.set_stop_conditions(run_id, changes))
 
 
 @router.post(API + "/runs/{run_id}/cancel")

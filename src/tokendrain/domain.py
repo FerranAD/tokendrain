@@ -134,6 +134,10 @@ def default_stop_conditions() -> list[StopCondition]:
     return [ProviderStop(), CompletedStop()]
 
 
+class RunStopConditions(Boundary):
+    stop_conditions: list[StopCondition] = Field(min_length=1)
+
+
 class RunTemplate(Boundary):
     configured_agent: Literal["codex", "claude_code"] | None = None
     projects: list[ProjectConfig] = Field(min_length=1, max_length=64)
