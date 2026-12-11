@@ -332,7 +332,10 @@ class GuestDaemon:
         await self.start_codex()
         if thread:
             assert self.codex
-            await self.codex.request("thread/resume", {**self._thread_settings, "threadId": thread})
+            await self.codex.request(
+                "thread/resume",
+                {**self._thread_settings, "threadId": thread, "excludeTurns": True},
+            )
         return {"thread_id": thread, "restarted": True}
 
     async def handle(self, method: str, params: JsonObject) -> JsonObject:

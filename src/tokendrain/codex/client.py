@@ -46,6 +46,7 @@ class CodexClient:
             params["model"] = model
         if thread_id:
             params["threadId"] = thread_id
+            params["excludeTurns"] = True
         result = await self.transport.request(
             "thread/resume" if thread_id else "thread/start", params
         )
@@ -91,5 +92,5 @@ class CodexClient:
 
     async def read_thread(self, thread_id: str) -> JsonObject:
         return await self.transport.request(
-            "thread/read", {"threadId": thread_id, "includeTurns": True}
+            "thread/read", {"threadId": thread_id, "includeTurns": False}
         )

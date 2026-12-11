@@ -178,6 +178,9 @@ async def test_saved_thread_is_loaded_before_reading_or_starting_work() -> None:
     assert await session.initialize("thread", "") == "thread"
     methods = [method for method, _ in guest.requests]
     assert methods.index("thread/resume") < methods.index("thread/read")
+    requests = dict(guest.requests)
+    assert requests["thread/resume"]["excludeTurns"] is True
+    assert requests["thread/read"]["includeTurns"] is False
     assert "thread/start" not in methods and "turn/start" not in methods
     report = await session.turn("Inspect existing work", "", "medium", asyncio.Event())
     assert report.status == "completed"
