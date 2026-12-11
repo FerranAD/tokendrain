@@ -309,11 +309,13 @@ export function ExecutionOutcome({ execution }: { execution?: Execution | null }
             ? 'Stopped — provider limit reached'
             : reason === 'runtime_limit'
               ? 'Stopped — runtime limit reached'
-              : reason === 'no_progress'
-                ? 'Stopped — no progress'
-                : reason === 'infrastructure_error'
-                  ? 'Execution stopped unexpectedly'
-                  : execution.status.replaceAll('_', ' ');
+              : reason === 'user_stopped'
+                ? 'Stopped by user'
+                : reason === 'no_progress'
+                  ? 'Stopped — no progress'
+                  : reason === 'infrastructure_error'
+                    ? 'Execution stopped unexpectedly'
+                    : execution.status.replaceAll('_', ' ');
   return (
     <div className={`execution-outcome outcome-${execution.status}`}>
       <Icon

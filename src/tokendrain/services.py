@@ -566,6 +566,9 @@ class RunService:
                         ExecutionState.COMPLETED: "project_completed",
                         ExecutionState.BLOCKED: "blocked",
                         ExecutionState.FAILED: "infrastructure_error",
+                        ExecutionState.STOPPED: "user_stopped"
+                        if owner and owner.status == "stopping" and not owner.cancel_requested
+                        else None,
                         ExecutionState.CANCELLED: "user_cancelled"
                         if owner and owner.cancel_requested
                         else "agent_cancelled",
@@ -586,16 +589,19 @@ class RunService:
             project_id=project_id,
         )
 
-    async def cancel(self, run_id: str) -> None:
+    async def cancel(self, run_id: str, *, graceful: bool = False) -> None:
         async with self.sessions.begin() as db:
+            await db.execute(text("BEGIN IMMEDIATE"))
             run = await db.get(Run, run_id)
             if run is None:
                 raise LookupError("Run not found")
             if run.status in {state.value for state in TERMINAL}:
                 return
-            run.cancel_requested = True
+            if graceful and run.status == "stopping":
+                return
+            run.cancel_requested = not graceful
             run.status = "stopping"
-        await self.events.publish("run.cancelling", run_id=run_id)
+        await self.events.publish("run.stopping" if graceful else "run.cancelling", run_id=run_id)
 
     async def observe(self, windows: list[UsageWindow], execution_id: str | None = None) -> None:
         value = [window.model_dump(mode="json") for window in windows]

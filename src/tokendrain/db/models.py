@@ -226,6 +226,9 @@ class ProjectGitHub(Base):
     permissions: Mapped[dict[str, str]] = mapped_column(JSON)
     access_mode: Mapped[str] = mapped_column(String(24), default="read_only")
     allow_workflows: Mapped[bool] = mapped_column(Boolean, default=False)
+    allow_actions_write: Mapped[bool] = mapped_column(Boolean, default=False)
+    allow_secrets_write: Mapped[bool] = mapped_column(Boolean, default=False)
+    allow_repository_admin: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class GitHubPolicy(Base):

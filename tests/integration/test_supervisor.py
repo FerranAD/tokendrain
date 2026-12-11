@@ -543,6 +543,33 @@ async def test_graceful_limit_wraps_up_once_and_retains_checkpoint(harness: Harn
     assert not execution["interrupted"]
 
 
+async def test_manual_graceful_stop_wraps_up_even_with_hard_budget_mode(harness: Harness) -> None:
+    _, run_id, execution_id = await harness.run()
+    async with harness.sessions.begin() as db:
+        run = await db.get(Run, run_id)
+        assert run
+        run.threshold_mode = "hard"
+    harness.session.wait_until_cancel = True
+    work = asyncio.create_task(harness.supervisor.execute(execution_id, asyncio.Event()))
+    try:
+        await asyncio.wait_for(harness.session.started.wait(), 3)
+        harness.session.wait_until_cancel = False
+        await harness.runs.cancel(run_id, graceful=True)
+        await asyncio.wait_for(work, 3)
+    finally:
+        if not work.done():
+            work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
+    result = await harness.runs.get(run_id)
+    execution = result["executions"][0]
+    assert result["status"] == "stopped"
+    assert execution["termination_reason"] == "user_stopped"
+    assert execution["threshold_mode"] == "graceful"
+    assert execution["report"]["summary"] == "Implemented and verified"
+    assert len(harness.session.prompts) == 2
+    assert harness.session.closed and not harness.vm.handles
+
+
 async def test_kanban_timestamps_are_serializable_in_initial_and_continuation_prompts(
     harness: Harness,
 ) -> None:
@@ -651,14 +678,16 @@ async def test_expired_reset_deadline_does_not_boot_a_vm(harness: Harness) -> No
     assert execution["status"] == "stopped" and execution["termination_reason"] == "reset_deadline"
 
 
-async def test_dispatcher_expires_queued_run_even_when_capacity_is_full(
-    harness: Harness, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("reason", ["reset_deadline", "user_stopped"])
+async def test_dispatcher_stops_queued_run_even_when_capacity_is_full(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, reason: str
 ) -> None:
-    _, run_id, execution_id = await harness.run(
-        [
-            DeadlineStop(at=utcnow() - timedelta(seconds=1)),
-        ]
+    conditions = (
+        [DeadlineStop(at=utcnow() - timedelta(seconds=1))] if reason == "reset_deadline" else []
     )
+    _, run_id, _ = await harness.run(conditions)
+    if reason == "user_stopped":
+        await harness.runs.cancel(run_id, graceful=True)
     harness.supervisor.settings.max_concurrency = 0
     finished = asyncio.Event()
     original_finish = harness.supervisor.finish_run
@@ -676,4 +705,4 @@ async def test_dispatcher_expires_queued_run_even_when_capacity_is_full(
         with contextlib.suppress(asyncio.CancelledError):
             await worker
     execution = (await harness.runs.get(run_id))["executions"][0]
-    assert harness.vm.starts == 0 and execution["termination_reason"] == "reset_deadline"
+    assert harness.vm.starts == 0 and execution["termination_reason"] == reason

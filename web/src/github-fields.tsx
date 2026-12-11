@@ -8,6 +8,9 @@ export const emptyGitHub: ProjectGitHub = {
   repository_name: '',
   access_mode: 'pull_requests',
   allow_workflows: false,
+  allow_actions_write: false,
+  allow_secrets_write: false,
+  allow_repository_admin: false,
 };
 
 const modeNames = {
@@ -112,6 +115,10 @@ export function GitHubFields({
                       ...value,
                       access_mode: mode as ProjectGitHub['access_mode'],
                       allow_workflows: mode === 'read_only' ? false : value.allow_workflows,
+                      allow_actions_write: mode === 'read_only' ? false : value.allow_actions_write,
+                      allow_secrets_write: mode === 'read_only' ? false : value.allow_secrets_write,
+                      allow_repository_admin:
+                        mode === 'direct_write' && value.allow_repository_admin,
                     })
                   }
                 />
@@ -153,6 +160,65 @@ export function GitHubFields({
               </span>
             </span>
           </label>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              aria-label="Allow GitHub Actions write access"
+              aria-describedby={`${listId}-actions-description`}
+              checked={value.allow_actions_write}
+              disabled={value.access_mode === 'read_only'}
+              onChange={(event) =>
+                onChange({ ...value, allow_actions_write: event.target.checked })
+              }
+            />
+            <span>
+              <strong>Allow GitHub Actions write access</strong>
+              <span className="hint" id={`${listId}-actions-description`}>
+                Permit dispatching, rerunning, and canceling workflows. Requires Actions read and
+                write permission on the GitHub App installation.
+              </span>
+            </span>
+          </label>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              aria-label="Allow managing GitHub Actions repository secrets"
+              aria-describedby={`${listId}-secrets-description`}
+              checked={value.allow_secrets_write}
+              disabled={value.access_mode === 'read_only'}
+              onChange={(event) =>
+                onChange({ ...value, allow_secrets_write: event.target.checked })
+              }
+            />
+            <span>
+              <strong>Allow managing GitHub Actions repository secrets</strong>
+              <span className="hint" id={`${listId}-secrets-description`}>
+                Permit creating, replacing, and deleting repository secrets. Requires Secrets read
+                and write permission on the GitHub App installation.
+              </span>
+            </span>
+          </label>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              aria-label="Allow repository administration"
+              aria-describedby={`${listId}-admin-description`}
+              checked={value.allow_repository_admin}
+              disabled={value.access_mode !== 'direct_write'}
+              onChange={(event) =>
+                onChange({ ...value, allow_repository_admin: event.target.checked })
+              }
+            />
+            <span>
+              <strong>Allow repository administration</strong>
+              <span className="hint" id={`${listId}-admin-description`}>
+                Direct write only. Grants Administration and Environments write access on this
+                repository, including changes to Actions settings, branch rules, deployment
+                protections, and environment secrets. Requires both permissions on the GitHub App
+                installation.
+              </span>
+            </span>
+          </label>
           <ErrorNotice error={selected?.policy_error || value.policy_error || undefined} />
           {selected?.policy_error && (
             <p className="small muted">
@@ -172,5 +238,8 @@ export function githubPayload(value: ProjectGitHub) {
     repository_id: value.repository_id,
     access_mode: value.access_mode,
     allow_workflows: value.allow_workflows,
+    allow_actions_write: value.allow_actions_write,
+    allow_secrets_write: value.allow_secrets_write,
+    allow_repository_admin: value.allow_repository_admin,
   };
 }

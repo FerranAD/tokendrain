@@ -168,6 +168,9 @@ export interface ProjectGitHub {
   repository_name: string;
   access_mode: GitHubAccessMode;
   allow_workflows: boolean;
+  allow_actions_write: boolean;
+  allow_secrets_write: boolean;
+  allow_repository_admin: boolean;
   policy_error?: string | null;
 }
 

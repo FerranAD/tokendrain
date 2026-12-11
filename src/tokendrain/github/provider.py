@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import jwt
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, SecretStr, model_validator
 
 
 class CredentialStore(Protocol):
@@ -20,9 +20,11 @@ class CredentialStore(Protocol):
 AccessMode = Literal["read_only", "pull_requests", "direct_write"]
 APP_PERMISSIONS = {
     "administration": "write",
+    "environments": "write",
     "contents": "write",
     "pull_requests": "write",
-    "actions": "read",
+    "actions": "write",
+    "secrets": "write",
     "checks": "read",
     "workflows": "write",
     "issues": "write",
@@ -67,11 +69,20 @@ class RepositoryInput(BaseModel):
     repository_id: int = Field(gt=0)
     access_mode: AccessMode = "pull_requests"
     allow_workflows: bool = False
+    allow_actions_write: bool = False
+    allow_secrets_write: bool = False
+    allow_repository_admin: bool = False
 
     @model_validator(mode="after")
     def workflow_mode(self) -> "RepositoryInput":
         if self.access_mode == "read_only" and self.allow_workflows:
             raise ValueError("Workflow changes require writable repository access")
+        if self.access_mode == "read_only" and self.allow_actions_write:
+            raise ValueError("Actions write permission requires writable repository access")
+        if self.access_mode == "read_only" and self.allow_secrets_write:
+            raise ValueError("Secrets write permission requires writable repository access")
+        if self.allow_repository_admin and self.access_mode != "direct_write":
+            raise ValueError("Repository administration requires Direct write access")
         return self
 
 
@@ -86,11 +97,15 @@ class IntegrationInput(RepositoryInput):
             "contents": level,
             "pull_requests": level,
             "issues": level,
-            "actions": "read",
+            "actions": "write" if self.allow_actions_write else "read",
             "checks": "read",
         }
         if self.allow_workflows:
             permissions["workflows"] = "write"
+        if self.allow_secrets_write:
+            permissions["secrets"] = "write"
+        if self.allow_repository_admin:
+            permissions.update(administration="write", environments="write")
         return permissions
 
     def binding(self) -> dict[str, Any]:
@@ -102,9 +117,14 @@ class InstallationToken(BaseModel):
     expires_at: datetime
     permissions: dict[str, str] = Field(default_factory=dict)
 
+    # Set only after validating a repository-scoped token against an explicit project grant.
+    _guest_admin_authorized: bool = PrivateAttr(default=False)
+
     def assert_guest_safe(self) -> None:
-        if "administration" in self.permissions:
-            raise ValueError("Administration credentials must never be sent to guestd")
+        if "administration" in self.permissions and not self._guest_admin_authorized:
+            raise ValueError(
+                "Administration credentials must never be sent to guestd without a project grant"
+            )
 
 
 class GitHubProvider:
@@ -211,7 +231,6 @@ class GitHubProvider:
                 },
             )
             issued = InstallationToken.model_validate(value)
-            issued.assert_guest_safe()
             if any(
                 name != "metadata"
                 and (
@@ -221,6 +240,8 @@ class GitHubProvider:
                 for name, level in issued.permissions.items()
             ):
                 raise ValueError("GitHub returned broader guest permissions than requested")
+            issued._guest_admin_authorized = integration.allow_repository_admin
+            issued.assert_guest_safe()
             self._tokens[cache_key] = issued
             return issued
 

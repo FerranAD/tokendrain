@@ -25,6 +25,8 @@ The host rejects attempts by agents to move Backlog into approved work. If there
 
 The dashboard shows observed account usage, active Runs, projects, and schedules. During a Run, follow activity and checkpoints. Feedback and task changes guide subsequent work; next-run feedback is consumed only when an execution returns a turn result.
 
+On the Run page, **Stop gracefully** skips queued executions and gives active agents up to 90 seconds to settle work and save a final checkpoint. **Cancel run** can still interrupt the wrap-up.
+
 ## Inspect and continue
 
 When a project is idle, **Workspace** lets you browse files, preview source, sanitized Markdown and images, and download files or ZIP archives. **VM storage** shows total capacity and supports storage growth while the project is idle.

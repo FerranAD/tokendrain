@@ -25,6 +25,7 @@ Project: `{id,name,description,next_run_feedback,status,default_model,default_re
 - `POST /runs RunTemplate` → `Run`
 - `GET /runs/{id}` → `Run` (includes executions)
 - `POST /runs/{id}/cancel {}`
+- `POST /runs/{id}/stop {}` requests a graceful stop
 - `GET /runs/{id}/events` → `Event[]` (bounded initial persisted log; SSE supplies updates)
 - `GET /usage` → `UsageWindow[]`
 - `GET /auth/openai/models` → `Model[]`
@@ -66,10 +67,10 @@ Check `scope` identifies `daemon`, `helper`, or `mock` (local CLI diagnostics al
 - `GET /integrations/github/setup` → public, side-effect-free redirect to `/settings?github=installed`; query installation IDs are not trusted. Settings offers an authenticated `POST /integrations/github/sync` to perform discovery.
 - `GET /integrations/github/installations/{id}/repositories` → `Repository[]`
 - `GET /projects/{id}/github` → `ProjectGitHub|null`
-- `PUT /projects/{id}/github {installation_id,repository_id,repository_name,permissions:{contents:"read"|"write",pull_requests?:"read"|"write",issues?:"read"|"write",actions?:"read"|"write",workflows?:"write"}}`
+- `PUT /projects/{id}/github {repository_id,access_mode?:"read_only"|"pull_requests"|"direct_write",allow_workflows?:boolean,allow_actions_write?:boolean,allow_secrets_write?:boolean,allow_repository_admin?:boolean}`
 - `DELETE /projects/{id}/github`
 
-Installation: `{id,account,permissions?:Record<string,string>}`. Repository: `{id,full_name,private?,default_branch?}`. ProjectGitHub is the PUT body.
+Installation: `{id,account,permissions?:Record<string,string>}`. Repository: `{id,full_name,private?,default_branch?}`. ProjectGitHub includes the repository ID and name, access mode, the permission flags, and any policy error.
 
 ## Notifications
 

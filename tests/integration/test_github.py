@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
 from test_api import api, new_project  # noqa: F401
 
-from tokendrain.db.models import GitHubApp, GitHubPolicy, Setting
+from tokendrain.db.models import GitHubApp, GitHubPolicy, ProjectGitHub, Setting
 from tokendrain.github.policy import protection_verified, ruleset_payload
 from tokendrain.github.provider import (
     APP_PERMISSIONS,
@@ -60,7 +60,9 @@ async def github(api):  # noqa: F811
             return httpx.Response(
                 201,
                 json={
-                    "token": "host-policy" if "administration" in permissions else "guest-scoped",
+                    "token": "host-policy"
+                    if permissions == {"administration": "write"}
+                    else "guest-scoped",
                     "permissions": permissions,
                     "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
                 },
@@ -122,13 +124,19 @@ def test_manifest_private_url_and_guest_boundary():
     assert manifest["redirect_url"].startswith("https://drain.tail123.ts.net/")
     assert manifest["setup_url"].startswith("https://drain.tail123.ts.net/")
     assert manifest["hook_attributes"]["active"] is False
+    assert manifest["default_permissions"]["actions"] == "write"
+    assert manifest["default_permissions"]["secrets"] == "write"
+    assert manifest["default_permissions"]["environments"] == "write"
     assert not manifest["default_events"] and manifest["request_oauth_on_install"] is False
     for mode in ("read_only", "pull_requests", "direct_write"):
         binding = IntegrationInput(
             installation_id=7, repository_id=99, repository_name="o/r", access_mode=mode
         )
         assert "administration" not in binding.permissions
+        assert "environments" not in binding.permissions
         assert "workflows" not in binding.permissions
+        assert "secrets" not in binding.permissions
+        assert binding.permissions["actions"] == "read"
         if mode == "read_only":
             assert set(binding.permissions.values()) == {"read"}
     token = InstallationToken(
@@ -180,6 +188,55 @@ async def test_manifest_state_browser_binding_expiry_and_replay(github):
     ).status_code == 400
     # The manual credential setup endpoint has been removed.
     assert (await client.put("/api/v1/integrations/github", json={})).status_code == 405
+
+
+@pytest.mark.parametrize("permission", ["actions", "secrets"])
+async def test_project_github_write_permission(github, permission):
+    client, services, state = github
+    project = await new_project(client, "Release rehearsal")
+    path = f"/api/v1/projects/{project}/github"
+    flag = f"allow_{permission}_write"
+    payload = {"repository_id": 99, flag: True}
+    denied = await client.put(path, json={**payload, "access_mode": "read_only"})
+    assert denied.status_code == 422
+    assert (await client.put(path, json=payload)).status_code == 200
+    assert (await client.get(path)).json()[flag] is True
+    async with services.sessions() as db:
+        row = await db.get(ProjectGitHub, project)
+        assert row is not None
+        binding = IntegrationInput.model_validate(row, from_attributes=True)
+    token = await services.github.token("123", "test-github-key", binding)
+    assert token.permissions["actions"] == ("write" if permission == "actions" else "read")
+    assert token.permissions.get("secrets") == ("write" if permission == "secrets" else None)
+    assert "workflows" not in token.permissions
+    assert "administration" not in token.permissions
+    assert state["requests"][-1][2]["repository_ids"] == [99]
+
+
+async def test_repository_admin_requires_direct_write_and_explicit_grant(github):
+    client, services, state = github
+    project = await new_project(client, "Configure signing environment")
+    path = f"/api/v1/projects/{project}/github"
+    payload = {"repository_id": 99, "allow_repository_admin": True}
+    for mode in ("read_only", "pull_requests"):
+        denied = await client.put(path, json={**payload, "access_mode": mode})
+        assert denied.status_code == 422
+    saved = await client.put(path, json={**payload, "access_mode": "direct_write"})
+    assert saved.status_code == 200 and saved.json()["allow_repository_admin"] is True
+    async with services.sessions() as db:
+        row = await db.get(ProjectGitHub, project)
+        assert row is not None
+        binding = IntegrationInput.model_validate(row, from_attributes=True)
+    token = await services.github.token("123", "test-github-key", binding)
+    assert guest_github_secret(token) == "guest-scoped"
+    assert token.permissions["administration"] == token.permissions["environments"] == "write"
+    assert state["requests"][-1][2]["repository_ids"] == [99]
+    saved = await client.put(path, json={"repository_id": 99, "access_mode": "direct_write"})
+    assert saved.status_code == 200 and saved.json()["allow_repository_admin"] is False
+    token = await services.github.token(
+        "123", "test-github-key", binding.model_copy(update={"allow_repository_admin": False})
+    )
+    assert "administration" not in token.permissions and "environments" not in token.permissions
 
 
 async def test_shared_ruleset_conflicts_cleanup_and_scoped_tokens(github):

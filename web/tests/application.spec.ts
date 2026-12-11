@@ -250,9 +250,7 @@ test('task edits and described dotenv import reach separate project APIs', async
   expect(errors).toEqual([]);
 });
 
-test('GitHub access modes and workflow toggle save a simple repository binding', async ({
-  page,
-}) => {
+test('GitHub access modes and permission toggles save a repository binding', async ({ page }) => {
   const { writes, errors } = await fixture(page);
   await page.goto('/projects/project-a');
   await page.getByRole('button', { name: 'GitHub', exact: true }).click();
@@ -264,13 +262,24 @@ test('GitHub access modes and workflow toggle save a simple repository binding',
   await expect(
     page.getByText(/GitHub enforces these settings through GitHub App token permissions/),
   ).toBeVisible();
+  const admin = page.getByRole('checkbox', { name: 'Allow repository administration' });
+  await expect(admin).toBeDisabled();
+  await page.getByRole('radio', { name: 'Direct write', exact: true }).check();
+  await admin.check();
   await page.getByRole('checkbox', { name: 'Allow workflow file changes' }).check();
+  await page.getByRole('checkbox', { name: 'Allow GitHub Actions write access' }).check();
+  await page
+    .getByRole('checkbox', { name: 'Allow managing GitHub Actions repository secrets' })
+    .check();
   await page.getByRole('button', { name: 'Save repository access' }).click();
   await expect(page.getByRole('status')).toContainText('Repository integration saved');
   expect(writes.find((write) => write.path.endsWith('/github'))?.body).toEqual({
     repository_id: 55,
-    access_mode: 'pull_requests',
+    access_mode: 'direct_write',
     allow_workflows: true,
+    allow_actions_write: true,
+    allow_secrets_write: true,
+    allow_repository_admin: true,
   });
   await expect(page.getByLabel('Installation', { exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -363,42 +372,47 @@ test('live SSE execution events are rendered as text', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('cancelling an active run requests orderly shutdown', async ({ page }) => {
-  const { writes, errors } = await fixture(page);
-  await page.route('**/api/v1/runs/run-1234', (route) =>
-    route.fulfill({
-      json: {
-        id: 'run-1234',
-        status: 'running',
-        created_at: stamp,
-        started_at: stamp,
-        parallel: true,
-        stop_conditions: [{ kind: 'elapsed', seconds: 3600 }],
-        executions: [
-          {
-            id: 'execution-1',
-            project_id: 'project-a',
-            project_name: project.name,
-            run_id: 'run-1234',
-            status: 'running',
-            model: 'codex-test',
-            reasoning_effort: 'medium',
-            started_at: stamp,
-          },
-        ],
-      },
-    }),
-  );
-  await page.goto('/runs/run-1234');
-  await page.getByRole('button', { name: 'Cancel run', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Cancellation requested');
-  expect(writes.find((write) => write.path === '/runs/run-1234/cancel')).toEqual({
-    path: '/runs/run-1234/cancel',
-    method: 'POST',
-    body: {},
+for (const [operation, label, notice] of [
+  ['cancel', 'Cancel run', 'Cancellation requested'],
+  ['stop', 'Stop gracefully', 'Graceful stop requested'],
+]) {
+  test(`${label} requests shutdown for an active run`, async ({ page }) => {
+    const { writes, errors } = await fixture(page);
+    await page.route('**/api/v1/runs/run-1234', (route) =>
+      route.fulfill({
+        json: {
+          id: 'run-1234',
+          status: 'running',
+          created_at: stamp,
+          started_at: stamp,
+          parallel: true,
+          stop_conditions: [{ kind: 'elapsed', seconds: 3600 }],
+          executions: [
+            {
+              id: 'execution-1',
+              project_id: 'project-a',
+              project_name: project.name,
+              run_id: 'run-1234',
+              status: 'running',
+              model: 'codex-test',
+              reasoning_effort: 'medium',
+              started_at: stamp,
+            },
+          ],
+        },
+      }),
+    );
+    await page.goto('/runs/run-1234');
+    await page.getByRole('button', { name: label, exact: true }).click();
+    await expect(page.getByRole('status')).toContainText(notice);
+    expect(writes.find((write) => write.path === `/runs/run-1234/${operation}`)).toEqual({
+      path: `/runs/run-1234/${operation}`,
+      method: 'POST',
+      body: {},
+    });
+    expect(errors).toEqual([]);
   });
-  expect(errors).toEqual([]);
-});
+}
 
 test('GitHub setup return requires authenticated discovery instead of trusting query data', async ({
   page,
@@ -708,6 +722,9 @@ test('project creation saves the model and GitHub integration together', async (
       repository_id: 55,
       access_mode: 'pull_requests',
       allow_workflows: false,
+      allow_actions_write: false,
+      allow_secrets_write: false,
+      allow_repository_admin: false,
     },
   });
 });

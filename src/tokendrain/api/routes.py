@@ -406,6 +406,13 @@ async def cancel(request: Request, run_id: str) -> Any:
     return encoded(await services.runs.get(run_id))
 
 
+@router.post(API + "/runs/{run_id}/stop")
+async def stop_run(request: Request, run_id: str) -> Any:
+    services = current(request)
+    await services.runs.cancel(run_id, graceful=True)
+    return encoded(await services.runs.get(run_id))
+
+
 @router.get(API + "/runs/{run_id}/events")
 async def run_events(request: Request, run_id: str) -> Any:
     services = current(request)
@@ -1010,7 +1017,15 @@ async def project_github(request: Request, project_id: str) -> Any:
         return (
             {
                 key: getattr(row, key)
-                for key in ("repository_id", "repository_name", "access_mode", "allow_workflows")
+                for key in (
+                    "repository_id",
+                    "repository_name",
+                    "access_mode",
+                    "allow_workflows",
+                    "allow_actions_write",
+                    "allow_secrets_write",
+                    "allow_repository_admin",
+                )
             }
             | {"policy_error": policy.error if policy else None}
             if row

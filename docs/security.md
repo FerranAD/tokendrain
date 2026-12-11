@@ -52,7 +52,7 @@ Guestd injects values through child-process environment variables and files unde
 
 Known values are redacted from application execution logs where possible. Literal matching cannot remove every encoded, transformed, fragmented, or previously unknown secret. Firecracker console output is untrusted and may appear in the system journal without application redaction. Restrict journal readers, backup access, and retention.
 
-Git credentials use a runtime helper restricted to HTTPS `github.com`; tokens are not placed in repository URLs. The GitHub App private key, App JWT and repository Administration policy tokens remain on the host. A distinct VM token is narrowed to one repository and never includes Administration. Pull requests mode is enforced by tokendrain’s shared GitHub ruleset; the App is never a bypass actor. Provider-side repository permissions, branch rules, and installation scope still apply. See [GitHub setup](github-app.md).
+Git credentials use a runtime helper restricted to HTTPS `github.com`; tokens are not placed in repository URLs. The GitHub App private key, App JWT and host policy tokens remain on the host. A distinct VM token is narrowed to one repository. A trusted owner can explicitly grant Administration and Environments write access in Direct write mode. That grant allows the VM to modify repository settings and protections. Pull requests mode is enforced by tokendrain’s shared GitHub ruleset, which has no App bypass entry. See [GitHub setup](github-app.md).
 
 ## Web access
 

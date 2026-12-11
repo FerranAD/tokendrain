@@ -19,9 +19,21 @@ These settings are enforced through GitHub App token permissions and, for Pull r
 
 Enable **Allow workflow file changes** only when the project needs to publish GitHub Actions workflow edits. It is unavailable in Read only mode.
 
+Enable **Allow GitHub Actions write access** in the project’s **GitHub** tab to dispatch workflows, including release rehearsals. This setting also permits other Actions write operations, such as rerunning or canceling workflows. It is off by default and is available in both writable modes.
+
+For an existing GitHub App, open the App’s **Permissions & events** settings and set the **Actions** repository permission to **Read and write**. Approve the permission update for the installation if GitHub prompts you. Save the project setting and start a new Run. Configure any signing credentials required by the release workflow separately.
+
+Enable **Allow managing GitHub Actions repository secrets** in the project’s **GitHub** tab when the agent needs to provision CI credentials. The permission is off by default and lets the agent create, replace, and delete Actions secrets in the attached repository. For an existing GitHub App, set **Secrets** to **Read and write** under **Permissions & events**, then approve the installation update if GitHub prompts you. Save the project setting and start a new Run.
+
+For a first Android release, the agent can generate a fork-specific signing key and upload it under the repository secret names the release workflow expects. Keep a secure backup and reuse the same key for future APK updates. The workflow can use the stored secrets after the project’s permission is turned off. [GitHub repository secrets](https://docs.github.com/en/rest/actions/secrets#create-or-update-a-repository-secret)
+
+Enable **Allow repository administration** in **Direct write** mode when the agent needs to enable Actions, create a protected deployment environment, or manage its secrets. This grants **Administration: write** and **Environments: write** on the attached repository, including authority to modify branch rules and deployment protections. For an existing GitHub App, check those two permissions under **Permissions & events** and approve any installation update GitHub requests. Enable **Allow GitHub Actions write access** as well if the agent should dispatch the workflow.
+
+Turn off repository administration after setup to exclude these permissions from future runs. Previously issued tokens can remain valid until they expire. Keep organization-level policy in mind, since it can still restrict which workflows the fork may run.
+
 Pull requests mode is enforced by GitHub. Tokendrain manages one shared `tokendrain: PR-only` ruleset per repository, targeting its current default branch regardless of its name. It requires pull requests, blocks force pushes and protects the default branch from deletion. Tokendrain requires zero approving reviews; your own rules can impose stronger requirements.
 
-Human repository administrators can bypass tokendrain’s rule and push directly. The tokendrain App has no bypass entry. Tokendrain does not edit or remove your own rulesets or branch protections.
+Human repository administrators can bypass tokendrain’s rule and push directly. Tokendrain’s PR-only ruleset has no App bypass entry. Host policy reconciliation manages only its own ruleset.
 
 Projects sharing a repository can all use Pull requests, or all use Direct write. Those two writable modes cannot coexist for the same repository. Read only projects are compatible with either. Repository selection shows which other projects use it and disables the incompatible writable mode.
 
@@ -35,7 +47,7 @@ Your browser travels from tokendrain to GitHub and back to that private URL. Git
 
 ## Host and VM authority
 
-The App requests a permission ceiling that supports all three modes. Tokendrain’s trusted host temporarily uses repository administration authority only to manage its PR-only protection. Autonomous VMs **never receive repository Administration permission**.
+The App requests a permission ceiling that supports all three modes. Tokendrain’s trusted host uses its own policy token to manage PR-only protection. A VM receives repository administration authority only with the explicit project grant in Direct write mode.
 
 App private keys stay encrypted on the host. App JWTs and policy tokens stay on the host. Each VM receives a distinct, short-lived token narrowed to its one repository and access mode. Tokens are injected only at runtime, rotated at safe boundaries, and stored by guestd in tmpfs credential files. The Git credential helper keeps tokens out of clone URLs; GitHub CLI receives `GH_TOKEN` and `GITHUB_TOKEN`. See [security](security.md) for storage and redaction limits.
 

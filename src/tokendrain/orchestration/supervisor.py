@@ -186,6 +186,10 @@ class Supervisor:
                         await self.runs.transition(execution_id, ExecutionState.CANCELLED)
                         await self.finish_run(run_id)
                         continue
+                    if queued_run.status == "stopping":
+                        await self.runs.transition(execution_id, ExecutionState.STOPPED)
+                        await self.finish_run(run_id)
+                        continue
                     deadlines = [
                         DeadlineStop.model_validate(rule)
                         for rule in conditions
@@ -214,11 +218,14 @@ class Supervisor:
 
     async def execute(self, execution_id: str, cancel: asyncio.Event) -> None:
         async with self.sessions.begin() as db:
+            await db.execute(text("BEGIN IMMEDIATE"))
             execution = await db.get(ProjectExecution, execution_id)
             assert execution is not None
             project = await db.get(Project, execution.project_id)
             run = await db.get(Run, execution.run_id)
             assert project is not None and run is not None
+            if run.status == "stopping":
+                return
             run.status, run.started_at = "running", run.started_at or utcnow()
             run_started = (
                 run.started_at.replace(tzinfo=UTC)
@@ -289,13 +296,16 @@ class Supervisor:
             await self.runs.observe(value, execution_id)
             windows = value
 
-        async def refresh_policy() -> None:
+        async def refresh_policy() -> bool:
             nonlocal policy, saved_conditions
             async with self.sessions() as db:
-                conditions = await db.scalar(select(Run.stop_conditions).where(Run.id == run_id))
+                current_run = await db.get(Run, run_id)
+                assert current_run is not None
+                conditions = current_run.stop_conditions
             if conditions is not None and conditions != saved_conditions:
                 policy = policy_adapter.validate_python(conditions)
                 saved_conditions = conditions
+            return current_run.status == "stopping" and not current_run.cancel_requested
 
         async def check_boundary(observed: list[UsageWindow] | None = None) -> None:
             nonlocal termination_reason, termination_detail
@@ -304,17 +314,24 @@ class Supervisor:
                 return
             if not deadline_reason and (budget.is_set() or grace_started):
                 return
+            manually_stopping = False
             if not deadline_reason:
-                await refresh_policy()
+                manually_stopping = await refresh_policy()
                 if budget.is_set() or grace_started:
                     return
             boundary_windows = observed if observed is not None else windows
-            reason = deadline_reason or stop_reason(policy, boundary_windows, elapsed())
+            reason = deadline_reason or (
+                "Graceful stop requested by user"
+                if manually_stopping
+                else stop_reason(policy, boundary_windows, elapsed())
+            )
             if not reason:
                 return
             termination_reason = (
                 "reset_deadline"
                 if deadline_reason
+                else "user_stopped"
+                if manually_stopping
                 else "usage_threshold"
                 if any(
                     isinstance(rule, UsageStop) and stop_reason([rule], boundary_windows, elapsed())
@@ -325,12 +342,19 @@ class Supervisor:
             termination_detail = reason
             budget.set()
             turn_cancel.set()
+            mode = (
+                "hard"
+                if deadline_reason
+                else "graceful"
+                if manually_stopping
+                else run.threshold_mode
+            )
             async with self.sessions.begin() as db:
                 live = await db.get(ProjectExecution, execution_id)
                 assert live
                 live.termination_reason = termination_reason
                 live.termination_detail = reason
-                live.threshold_mode = "hard" if deadline_reason else run.threshold_mode
+                live.threshold_mode = mode
             async with self.sessions() as db:
                 live = await db.get(ProjectExecution, execution_id)
                 assert live
@@ -338,13 +362,13 @@ class Supervisor:
             if state == ExecutionState.RUNNING:
                 await self.runs.transition(execution_id, ExecutionState.STOPPING)
             await self.events.publish(
-                "execution.usage_stop",
+                "execution.stopping" if manually_stopping else "execution.usage_stop",
                 reason,
                 run_id=run_id,
                 project_id=project_id,
                 execution_id=execution_id,
                 data={
-                    "mode": "hard" if deadline_reason else run.threshold_mode,
+                    "mode": mode,
                     "reason": termination_reason,
                 },
             )
@@ -429,6 +453,9 @@ class Supervisor:
                                 "repository_name",
                                 "access_mode",
                                 "allow_workflows",
+                                "allow_actions_write",
+                                "allow_secrets_write",
+                                "allow_repository_admin",
                             )
                         }
                     ),
@@ -441,7 +468,10 @@ class Supervisor:
                     await self.runs.transition(execution_id, ExecutionState.PREPARING)
                     if cancel.is_set():
                         raise asyncio.CancelledError
-                    await refresh_policy()
+                    if await refresh_policy():
+                        final = ExecutionState.STOPPED
+                        termination_reason = "user_stopped"
+                        return
                     if reason := stop_reason(policy, [], elapsed()):
                         raise BudgetReached(reason)
                     if cancel.is_set():
@@ -454,7 +484,10 @@ class Supervisor:
                             )
                         runtime_values[secret.name] = value.decode()
                     redactor.replace_values(list(runtime_values.values()))
-                    await refresh_policy()
+                    if await refresh_policy():
+                        final = ExecutionState.STOPPED
+                        termination_reason = "user_stopped"
+                        return
                     if reason := stop_reason(policy, [], elapsed()):
                         raise BudgetReached(reason)
                     # Fail closed before booting a writable guest. The callback also
@@ -508,14 +541,18 @@ class Supervisor:
                             final = ExecutionState.STOPPED
                             if (
                                 run.threshold_mode == "hard"
-                                or termination_reason == "reset_deadline"
-                            ):
+                                and termination_reason != "user_stopped"
+                            ) or termination_reason == "reset_deadline":
                                 break
                             grace_started = True
                             try:
                                 report = await monitored_turn(
-                                    "The configured budget boundary has been reached. "
-                                    "Stop new substantive work. Settle what is reasonable, "
+                                    (
+                                        "The user requested a graceful stop. "
+                                        if termination_reason == "user_stopped"
+                                        else "The configured budget boundary has been reached. "
+                                    )
+                                    + "Stop new substantive work. Settle what is reasonable, "
                                     "leave the workspace coherent, save/commit where appropriate, "
                                     "update Kanban and return a final checkpoint. "
                                     "You have at most 90 seconds. Do not start new work.\n"
@@ -757,6 +794,8 @@ class Supervisor:
                         live.threshold_mode = (
                             "hard"
                             if termination_reason == "reset_deadline"
+                            else "graceful"
+                            if termination_reason == "user_stopped"
                             else run.threshold_mode
                             if budget.is_set()
                             else None
@@ -859,6 +898,9 @@ class Supervisor:
                 "access_mode": integration.access_mode,
                 "guidance": MODE_GUIDANCE[integration.access_mode],
                 "allow_workflow_changes": integration.allow_workflows,
+                "allow_actions_write": integration.allow_actions_write,
+                "allow_secrets_write": integration.allow_secrets_write,
+                "allow_repository_admin": integration.allow_repository_admin,
             }
         return (
             "You are the autonomous worker for a persistent software project. You have root "

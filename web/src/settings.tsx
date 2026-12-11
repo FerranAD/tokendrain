@@ -298,8 +298,8 @@ function GitHubSettings() {
       ) : (
         <>
           <p className="small muted">
-            Tokendrain needs repository administration access to enforce PR-only mode. Autonomous
-            VMs never receive that permission.
+            Tokendrain uses repository administration access to enforce PR-only mode. Direct write
+            projects can explicitly grant it to their VM.
           </p>
           <button className="primary" disabled={action.busy} onClick={() => void connect()}>
             Connect GitHub

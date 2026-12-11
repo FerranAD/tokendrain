@@ -721,6 +721,20 @@ export function RunPage({ id }: { id: string }) {
         actions={
           <>
             <Badge status={data.status} />
+            {(data.status === 'queued' || data.status === 'running') && (
+              <button
+                className="secondary"
+                disabled={action.busy}
+                onClick={() => {
+                  void action.run(
+                    () => mutate(`/runs/${id}/stop`, 'POST', {}),
+                    'Graceful stop requested. Active executions are wrapping up.',
+                  );
+                }}
+              >
+                Stop gracefully
+              </button>
+            )}
             {!terminal.has(data.status) && (
               <button
                 className="danger"

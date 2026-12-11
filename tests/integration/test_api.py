@@ -111,8 +111,13 @@ async def test_project_run_reservation_crud(api: tuple[httpx.AsyncClient, Applic
     assert (
         await client.post(f"/api/v1/projects/{first}/storage/resize", json={"size_gib": 50})
     ).status_code == 409
+    stopped = await client.post(f"/api/v1/runs/{run['id']}/stop", json={})
+    assert stopped.status_code == 200 and stopped.json()["status"] == "stopping"
+    assert not stopped.json()["cancel_requested"]
     cancelled = await client.post(f"/api/v1/runs/{run['id']}/cancel", json={})
     assert cancelled.json()["cancel_requested"]
+    stopped_again = await client.post(f"/api/v1/runs/{run['id']}/stop", json={})
+    assert stopped_again.json()["cancel_requested"]
     # Distinct project reservations are atomic; no partial run survives a failed overlap.
     async with services.sessions() as db:
         executions = (await db.scalars(select(ProjectExecution))).all()
