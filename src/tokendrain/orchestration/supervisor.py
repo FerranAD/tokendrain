@@ -531,9 +531,14 @@ class Supervisor:
                                 )
                             ]
                             if not matching:
+                                observed = [
+                                    (window.limit_id, window.window_minutes) for window in windows
+                                ]
                                 raise ValueError(
                                     "Requested usage limit cannot be observed from this "
-                                    "account/provider. Use a runtime limit or reconnect."
+                                    f"account/provider (requested limit ID {rule.limit_id!r}, "
+                                    f"duration in minutes {rule.window_minutes}; observed "
+                                    f"(limit ID, duration in minutes): {observed})."
                                 )
                         try:
                             report = await monitored_turn(prompt)

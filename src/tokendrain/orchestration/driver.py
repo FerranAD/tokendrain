@@ -321,7 +321,12 @@ class RealSession:
             if windows:
                 await self.observe(windows)
             return windows
-        except RpcError:
+        except RpcError as error:
+            await self.log(
+                self.redactor.redact(
+                    f"Codex account/rateLimits/read failed ({error.code}): {error}"
+                )
+            )
             return []
 
     async def _rotate(

@@ -198,6 +198,8 @@ async def test_unobservable_usage_fails_closed_and_preserves_feedback(harness: H
     state = await harness.runs.get(run)
     assert state["status"] == "failed"
     assert "cannot be observed" in state["executions"][0]["error"]
+    assert "duration in minutes 300" in state["executions"][0]["error"]
+    assert "(limit ID, duration in minutes): []" in state["executions"][0]["error"]
     assert not harness.session.prompts
     assert (await harness.projects.get(project))["next_run_feedback"] == "Important next action"
     assert harness.session.closed and not harness.vm.handles
