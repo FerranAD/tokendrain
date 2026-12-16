@@ -141,8 +141,11 @@ def report_output_schema() -> dict[str, Any]:
         "slowers": {
             **text_array,
             "description": (
-                "Observed bottlenecks that materially slowed work while progress was still "
-                "possible. State the bottleneck and its impact. Use an empty list if none."
+                "Answer 'What would make this faster?' with concrete requests to the user. "
+                "For each request, explain what slowed you down and how the change would help. "
+                "Consider the environment, tooling, or a simpler requirement or smaller scope. "
+                "Explain what a scope change would defer or omit. Return [] if you have no "
+                "specific suggestion based on this work."
             ),
         },
         "changes": changes,

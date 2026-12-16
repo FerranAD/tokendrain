@@ -513,7 +513,7 @@ test('Activity uses structured commands and filters persisted and live projects'
     completed: ['Updated README'],
     remaining: ['Publish the branch'],
     blockers: ['GitHub denied push'],
-    slowers: ['Cold Rust build took 40 minutes'],
+    slowers: ['Could you persist the Rust build cache? The cold build took 40 minutes.'],
   };
   const executions = [
     { id: 'exec-a', project_id: 'project-a', project_name: 'Package telescope', status: 'running' },
@@ -605,7 +605,7 @@ test('Activity uses structured commands and filters persisted and live projects'
   await page.getByRole('button', { name: 'Activity' }).click();
   await expect(page.getByRole('log')).toContainText('Command failed');
   await expect(page.getByRole('log')).toContainText(report.summary);
-  await expect(page.getByRole('log')).toContainText('Slowers');
+  await expect(page.getByRole('log')).toContainText('What would make this faster?');
   await expect(page.getByRole('log')).toContainText(report.slowers[0]);
   await expect(page.getByRole('log')).toContainText('Building the utility');
   await expect(page.getByRole('log')).not.toContainText('Continue autonomous work');

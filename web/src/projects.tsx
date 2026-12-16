@@ -21,6 +21,7 @@ import {
   ReportView,
   ExecutionOutcome,
   shortId,
+  speedSuggestionsHeading,
   useNavigation,
 } from './ui';
 import { ProjectGitHubPanel } from './settings';
@@ -378,7 +379,7 @@ export function ProjectPage({ id }: { id: string }) {
                 <p>{report.summary}</p>
                 {[
                   { title: 'Blockers', items: report.blockers },
-                  { title: 'Slowers', items: report.slowers },
+                  { title: speedSuggestionsHeading, items: report.slowers },
                 ].map(
                   ({ title, items }) =>
                     !!items?.length && (

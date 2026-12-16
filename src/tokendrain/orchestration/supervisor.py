@@ -932,7 +932,9 @@ class Supervisor:
             "there is no currently approved work; do not invent work to consume turns. "
             "Return an honest report after a meaningful work unit, marking "
             "completed when approved work is finished, blocked only when you cannot "
-            "make useful progress. Use slowers to report observed bottlenecks that materially "
-            "slowed work while progress was still possible. Do not ask for approvals.\n"
+            "make useful progress. In slowers, ask the user for specific changes that would "
+            "speed up this work, such as a persistent build cache or a requirement they could "
+            "simplify. Explain the benefit and any trade-off. Keep working within the current "
+            "requirements while those suggestions are pending. Do not ask for approvals.\n"
             + json.dumps(to_jsonable_python(context))
         )

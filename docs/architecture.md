@@ -91,7 +91,7 @@ The supervisor owns execution tasks through structured concurrency. It enforces 
 
 The agent inspects current files and processes before acting. Durable project state supplies context instead of continually replaying historical conversations. Feedback is cleared only after a turn returns a result, and only if its text still matches the instructions supplied to that session. A boot, authentication, or budget failure before any result leaves the feedback available for another run. Concurrently edited feedback is retained. Kanban mutations enforce human approval of Backlog in the host.
 
-Reports include summary, completed/remaining work, blockers, slowers, change counts and commits when available, next action, structured task updates, and usage observations. Slowers describe bottlenecks that materially delayed work while progress was still possible. Only final-answer items are parsed. Malformed final output fails visibly instead of starting another work turn. Earlier progress survives a subsequent provider or infrastructure failure.
+Reports include summary, completed/remaining work, blockers, suggestions under **What would make this faster?**, change counts and commits when available, next action, structured task updates, and usage observations. Suggestions ask for concrete environment, requirement, or scope changes and explain the benefit and any trade-offs. Only final-answer items are parsed. Malformed final output fails visibly instead of starting another work turn. Earlier progress survives a subsequent provider or infrastructure failure.
 
 ## Budget boundaries
 
