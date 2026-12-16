@@ -21,9 +21,9 @@ The host rejects attempts by agents to move Backlog into approved work. If there
 2. Optionally connect a [GitHub repository](github-app.md) and add described secrets.
 3. Select **Prepare Run**, choose projects, and set models and reasoning effort.
 4. Choose [usage or runtime stopping conditions](usage-limits.md) and Graceful or Hard behavior.
-5. Start immediately, or save a timezone-aware cron schedule.
+5. Choose **Start now**, **Run later** with a delay such as `3h`, or **Repeat** for daily, weekday, or weekly runs in your chosen timezone. Custom cron is available in **Repeat**.
 
-The dashboard shows observed account usage, active Runs, projects, and schedules. During a Run, follow activity and checkpoints. Feedback and task changes guide subsequent work; next-run feedback is consumed only when an execution returns a turn result.
+The dashboard shows observed account usage, active Runs, projects, and schedules. During a Run, follow activity and checkpoints. In **Run instructions**, add one-time instructions for the next run and persistent instructions for every run. One-time instructions clear after a work checkpoint is saved. Persistent instructions stay until you edit or clear them.
 
 On the Run page, **Stop gracefully** skips queued executions and gives active agents up to 90 seconds to settle work and save a final checkpoint. **Cancel run** can still interrupt the wrap-up.
 

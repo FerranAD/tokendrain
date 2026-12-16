@@ -111,9 +111,13 @@ def test_report_schema_strict_and_malformed_output_never_completes() -> None:
     assert set(schema["required"]) == set(schema["properties"])
     assert not schema["additionalProperties"]
     assert "usage" not in schema["properties"]
+    assert "slowers" in schema["required"]
     with pytest.raises(ValueError, match="checkpoint"):
         parse_report("I might be done")
-    assert parse_report('{"status":"completed","summary":"finished"}').status == "completed"
+    legacy = parse_report('{"status":"completed","summary":"finished"}')
+    assert legacy.status == "completed" and legacy.slowers == []
+    report = parse_report('{"summary":"Building","slowers":["Cold Rust build took 40 minutes"]}')
+    assert report.slowers == ["Cold Rust build took 40 minutes"]
     safe = redact_value(
         {"summary": 'secret"quoted', "nested": ["token"]},
         SecretRedactor(['secret"quoted', "token"]),

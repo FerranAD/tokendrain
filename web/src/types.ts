@@ -13,6 +13,7 @@ export interface Report {
   completed: string[];
   remaining: string[];
   blockers: string[];
+  slowers?: string[];
   changes?: { files_changed: number; insertions: number; deletions: number; commits?: string[] };
   suggested_next_action?: string;
 
@@ -25,6 +26,7 @@ export interface Project {
   description: string;
 
   next_run_feedback: string;
+  persistent_instructions?: string;
   status: string;
   default_model: string;
   default_reasoning_effort: string;
@@ -97,6 +99,7 @@ export interface Schedule {
   id: string;
   name: string;
   cron: string;
+  run_at?: string | null;
   timezone: string;
   enabled: boolean;
   run_template: RunTemplate;

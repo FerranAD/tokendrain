@@ -6,7 +6,7 @@ from enum import StrEnum
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def utcnow() -> datetime:
@@ -182,13 +182,15 @@ class ProjectPatch(Boundary):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=100_000)
     next_run_feedback: str | None = Field(default=None, max_length=100_000)
+    persistent_instructions: str | None = Field(default=None, max_length=100_000)
     default_model: str | None = Field(default=None, max_length=200)
     default_reasoning_effort: Reasoning | None = None
 
 
 class ScheduleInput(Boundary):
     name: str = Field(min_length=1, max_length=200)
-    cron: str
+    cron: str = ""
+    run_at: AwareDatetime | None = None
     timezone: str = "UTC"
     enabled: bool = True
     run_template: RunTemplate
@@ -207,9 +209,15 @@ class ScheduleInput(Boundary):
     def valid_cron(cls, value: str) -> str:
         from croniter import croniter
 
-        if len(value.split()) != 5 or not croniter.is_valid(value):
+        if value and (len(value.split()) != 5 or not croniter.is_valid(value)):
             raise ValueError("Use a valid five-field cron expression")
         return value
+
+    @model_validator(mode="after")
+    def valid_timing(self) -> "ScheduleInput":
+        if bool(self.cron) == (self.run_at is not None):
+            raise ValueError("Provide either a recurring schedule or a one-time run date")
+        return self
 
 
 class Changes(Boundary):
@@ -230,6 +238,7 @@ class RunReport(Boundary):
     completed: list[str] = Field(default_factory=list)
     remaining: list[str] = Field(default_factory=list)
     blockers: list[str] = Field(default_factory=list)
+    slowers: list[str] = Field(default_factory=list)
     changes: Changes = Field(default_factory=Changes)
     suggested_next_action: str = ""
     task_updates: list[TaskMutation] = Field(default_factory=list, max_length=500)

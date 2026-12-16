@@ -11,13 +11,13 @@ Authentication: `POST /session {token}` establishes a same-origin HttpOnly cooki
 - `GET /projects` → `Project[]`
 - `POST /projects {name,description,default_model?,default_reasoning_effort?,initial_tasks?:[{title,description,column}],github?:{installation_id,repository_id,repository_name,permissions}}` validates and saves optional GitHub access together with the project.
 - `GET /projects/{id}` → `Project`
-- `PATCH /projects/{id}` accepts `name,description,next_run_feedback,default_model,default_reasoning_effort`
+- `PATCH /projects/{id}` accepts `name,description,next_run_feedback,persistent_instructions,default_model,default_reasoning_effort`
 - `DELETE /projects/{id}` rejects active projects
 - `GET /projects/{id}/executions` → `Execution[]`
 - `GET /projects/{id}/storage` → `{virtual_size_bytes,allocated_bytes}`
 - `POST /projects/{id}/storage/resize {size_gib:number}` grows total VM storage while idle.
 
-Project: `{id,name,description,next_run_feedback,status,default_model,default_reasoning_effort,created_at,updated_at,last_run_at?,latest_report?:Report,storage_metadata?}`. Empty model means provider default. Each project owns one persistent development machine; Workspace exposes only its `/workspace` directory.
+Project: `{id,name,description,next_run_feedback,persistent_instructions,status,default_model,default_reasoning_effort,created_at,updated_at,last_run_at?,latest_report?:Report,storage_metadata?}`. Empty model means provider default. Each project owns one persistent development machine; Workspace exposes only its `/workspace` directory.
 
 ## Runs, limits, models
 
@@ -42,11 +42,11 @@ Event: `{id?,type,message?,timestamp?,execution_id?,run_id?,project_id?,data?}`.
 ## Schedules
 
 - `GET /schedules` → `Schedule[]`
-- `POST /schedules {name,cron,timezone,enabled,run_template:RunTemplate}`
+- `POST /schedules {name,cron?,run_at?,timezone,enabled,run_template:RunTemplate}`
 - `PATCH /schedules/{id}` accepts same fields
 - `DELETE /schedules/{id}`
 
-Schedule: `{id,name,cron,timezone,enabled,run_template,next_run_at?,last_run_at?}`.
+Schedule: `{id,name,cron,run_at?,timezone,enabled,run_template,next_run_at?,last_run_at?}`. Set a five-field `cron` for repeating runs or a timezone-aware future `run_at` for a one-time run.
 
 ## OpenAI / system
 

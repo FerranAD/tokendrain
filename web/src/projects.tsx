@@ -330,7 +330,7 @@ export function ProjectPage({ id }: { id: string }) {
             }}
             aria-current={name === tab ? 'page' : undefined}
           >
-            {name === 'Feedback' ? 'Next run feedback' : name}
+            {name === 'Feedback' ? 'Run instructions' : name}
           </button>
         ))}
       </nav>
@@ -340,12 +340,16 @@ export function ProjectPage({ id }: { id: string }) {
         <div className="two-columns">
           <section className="panel">
             <div className="row between">
-              <h2>The goal</h2>
+              <h2 id="project-goal-heading">The goal</h2>
               <button className="quiet" onClick={() => setTab('Description')}>
                 Edit
               </button>
             </div>
-            <p className="preserve">
+            <p
+              className="preserve project-goal"
+              tabIndex={0}
+              aria-labelledby="project-goal-heading"
+            >
               {project.description || 'Add a description to give the agent a clear goal.'}
             </p>
             <dl className="facts">
@@ -372,15 +376,21 @@ export function ProjectPage({ id }: { id: string }) {
             {report ? (
               <>
                 <p>{report.summary}</p>
-                {!!report.blockers?.length && (
-                  <div className="callout warning">
-                    <strong>Blockers</strong>
-                    <ul>
-                      {report.blockers.map((blocker, i) => (
-                        <li key={i}>{blocker}</li>
-                      ))}
-                    </ul>
-                  </div>
+                {[
+                  { title: 'Blockers', items: report.blockers },
+                  { title: 'Slowers', items: report.slowers },
+                ].map(
+                  ({ title, items }) =>
+                    !!items?.length && (
+                      <div className="callout warning" key={title}>
+                        <strong>{title}</strong>
+                        <ul>
+                          {items.map((item, i) => (
+                            <li key={i}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ),
                 )}
                 <button onClick={() => setTab('Last run')}>Read full report →</button>
               </>
@@ -392,7 +402,7 @@ export function ProjectPage({ id }: { id: string }) {
       )}
       {tab === 'Description' && (
         <>
-          <ProjectEditor key={id} project={project} field="description" />
+          <ProjectEditor key={id} project={project} />
           <section className="panel danger-zone">
             <h3>Delete project</h3>
             <p className="muted small">
@@ -419,9 +429,7 @@ export function ProjectPage({ id }: { id: string }) {
       )}
       {tab === 'Kanban' && <Kanban id={id} />}
       {tab === 'Workspace' && <WorkspacePanel project={project} executions={history.data ?? []} />}
-      {tab === 'Feedback' && (
-        <ProjectEditor key={`${id}-feedback`} project={project} field="next_run_feedback" />
-      )}
+      {tab === 'Feedback' && <RunInstructions key={id} project={project} />}
       {tab === 'Last run' && (
         <section className="panel">
           <ExecutionOutcome execution={project.latest_execution} />
@@ -442,81 +450,124 @@ export function ProjectPage({ id }: { id: string }) {
   );
 }
 
-function ProjectEditor({
-  project,
-  field,
-}: {
-  project: Project;
-  field: 'description' | 'next_run_feedback';
-}) {
-  const [text, setText] = useState(project[field]);
+function ProjectEditor({ project }: { project: Project }) {
+  const [text, setText] = useState(project.description);
   const [name, setName] = useState(project.name);
   const [model, setModel] = useState(project.default_model);
   const [effort, setEffort] = useState(project.default_reasoning_effort);
   const draft = useUnsavedChanges({ text, name, model, effort });
   const action = useAction();
-  const labels = {
-    description: 'Project description',
-    next_run_feedback: 'Feedback for the next run',
-  };
-  const descriptions = {
-    description: 'What should the agent build, and what counts as done?',
-    next_run_feedback: 'These instructions are included when the next execution starts.',
-  };
   return (
     <section className="panel">
-      <h2>{labels[field]}</h2>
-      <p className="muted">{descriptions[field]}</p>
+      <h2>Project description</h2>
+      <p className="muted">What should the agent build, and what counts as done?</p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           void action.run(async () => {
             await mutate(`/projects/${project.id}`, 'PATCH', {
-              [field]: text,
-              ...(field === 'description'
-                ? { name, default_model: model, default_reasoning_effort: effort || 'medium' }
-                : {}),
+              description: text,
+              name,
+              default_model: model,
+              default_reasoning_effort: effort || 'medium',
             });
             draft.markSaved();
           }, 'Changes saved.');
         }}
       >
-        {field === 'description' && (
-          <label>
-            Name
-            <input
-              required
-              maxLength={200}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-        )}
         <label>
-          <span className="sr-only">{labels[field]}</span>
+          Name
+          <input required maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label>
+          <span className="sr-only">Project description</span>
           <textarea
-            aria-label={labels[field]}
+            aria-label="Project description"
             rows={15}
             value={text}
             onChange={(e) => setText(e.target.value)}
           />
         </label>
-        {field === 'description' && (
-          <ModelSelector
-            defaults
-            model={model}
-            effort={effort}
-            onChange={(values) => {
-              setModel(values.model);
-              setEffort(values.reasoning_effort);
-            }}
-          />
-        )}
+        <ModelSelector
+          defaults
+          model={model}
+          effort={effort}
+          onChange={(values) => {
+            setModel(values.model);
+            setEffort(values.reasoning_effort);
+          }}
+        />
         <UnsavedNotice dirty={draft.dirty} />
         <ActionNotice {...action} notice={draft.dirty ? undefined : action.notice} />
         <div className="form-actions">
           <button className="primary" disabled={action.busy || !draft.dirty}>
             {action.busy ? 'Saving…' : 'Save changes'}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function RunInstructions({ project }: { project: Project }) {
+  const [once, setOnce] = useState<string>();
+  const [persistent, setPersistent] = useState<string>();
+  const draft = useUnsavedChanges({ once, persistent });
+  const action = useAction();
+  return (
+    <section className="panel">
+      <h2>Run instructions</h2>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void action.run(async () => {
+            await mutate(`/projects/${project.id}`, 'PATCH', {
+              next_run_feedback: once,
+              persistent_instructions: persistent,
+            });
+            setOnce(undefined);
+            setPersistent(undefined);
+            draft.markSaved({});
+          }, 'Instructions saved.');
+        }}
+      >
+        <label>
+          One-time instructions
+          <textarea
+            rows={5}
+            maxLength={100_000}
+            disabled={action.busy}
+            value={once ?? project.next_run_feedback}
+            onChange={(e) =>
+              setOnce(e.target.value === project.next_run_feedback ? undefined : e.target.value)
+            }
+          />
+          <span className="hint">
+            Used on the next run and cleared after the agent saves a checkpoint.
+          </span>
+        </label>
+        <label>
+          Persistent instructions
+          <textarea
+            rows={5}
+            maxLength={100_000}
+            disabled={action.busy}
+            value={persistent ?? project.persistent_instructions ?? ''}
+            onChange={(e) =>
+              setPersistent(
+                e.target.value === (project.persistent_instructions ?? '')
+                  ? undefined
+                  : e.target.value,
+              )
+            }
+          />
+          <span className="hint">Included in every run until you change or clear them.</span>
+        </label>
+        <UnsavedNotice dirty={draft.dirty} />
+        <ActionNotice {...action} notice={draft.dirty ? undefined : action.notice} />
+        <div className="form-actions">
+          <button className="primary" disabled={action.busy || !draft.dirty}>
+            Save instructions
           </button>
         </div>
       </form>

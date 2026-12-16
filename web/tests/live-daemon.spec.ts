@@ -46,12 +46,12 @@ test('live daemon: persistent project, secrets, disks, run report, schedule, and
     await page.getByLabel('Title', { exact: true }).fill('Verify run checkpoint');
     await page.getByRole('button', { name: 'Save task' }).click();
     await expect(page.locator('.task-card')).toContainText('Verify run checkpoint');
-    await page.getByRole('button', { name: 'Next run feedback', exact: true }).click();
+    await page.getByRole('button', { name: 'Run instructions', exact: true }).click();
     await page
-      .getByRole('textbox', { name: 'Feedback for the next run' })
+      .getByRole('textbox', { name: /^One-time instructions/ })
       .fill('Inspect current state and preserve user edits.');
-    await page.getByRole('button', { name: 'Save changes' }).click();
-    await expect(page.getByRole('status')).toContainText('Changes saved');
+    await page.getByRole('button', { name: 'Save instructions' }).click();
+    await expect(page.getByRole('status')).toContainText('Instructions saved');
 
     await page.getByRole('button', { name: 'Secrets', exact: true }).click();
     await page.getByRole('button', { name: 'Add secret' }).click();
@@ -100,7 +100,7 @@ test('live daemon: persistent project, secrets, disks, run report, schedule, and
     ).toBeVisible();
 
     await page.goto(`${base}/prepare?project=${projectId}`);
-    await page.getByRole('button', { name: 'Save a schedule' }).click();
+    await page.getByRole('button', { name: 'Repeat' }).click();
     await page.getByLabel('Schedule name').fill(name);
     await page.getByRole('textbox', { name: /^Timezone/ }).fill('Europe/Madrid');
     await page.getByRole('button', { name: 'Create schedule' }).click();
@@ -111,9 +111,11 @@ test('live daemon: persistent project, secrets, disks, run report, schedule, and
     const schedules = await (await page.request.get(`${base}/api/v1/schedules`)).json();
     scheduleId = schedules.find((item: { name: string }) => item.name === name).id;
     await schedule.getByRole('button', { name: 'Edit', exact: true }).click();
-    await page.getByRole('textbox', { name: /^Cron expression/ }).fill('0 4 * * *');
+    await page.getByLabel('Time', { exact: true }).fill('04:00');
     await page.getByRole('button', { name: 'Save schedule' }).click();
-    await expect(schedule.getByText('0 4 * * *', { exact: true })).toBeVisible();
+    await expect(
+      schedule.getByText('Daily at 04:00 · Europe/Madrid', { exact: true }),
+    ).toBeVisible();
 
     await page.goto(`${base}/settings`);
     await expect(page.getByRole('heading', { name: 'System & execution defaults' })).toBeVisible();

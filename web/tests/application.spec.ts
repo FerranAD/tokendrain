@@ -315,9 +315,9 @@ test('GitHub repository conflicts disable only the incompatible writable mode', 
 test('schedules use the ordinary run template with timezone-aware timing', async ({ page }) => {
   const { writes, errors } = await fixture(page);
   await page.goto('/prepare?project=project-a');
-  await page.getByRole('button', { name: 'Save a schedule' }).click();
+  await page.getByRole('button', { name: 'Repeat' }).click();
   await page.getByLabel('Schedule name').fill('Nightly telescope');
-  await page.getByLabel('Cron expression').fill('0 3 * * *');
+  await page.getByLabel('Time', { exact: true }).fill('03:00');
   await page.getByRole('textbox', { name: /^Timezone/ }).fill('Europe/Madrid');
   await page.getByRole('button', { name: 'Create schedule' }).click();
   await expect(page).toHaveURL(/\/schedules$/);
@@ -335,6 +335,21 @@ test('schedules use the ordinary run template with timezone-aware timing', async
     },
   });
   expect(errors).toEqual([]);
+});
+
+test('a project run can be scheduled in three hours', async ({ page }) => {
+  const { writes } = await fixture(page);
+  await page.goto('/prepare?project=project-a');
+  await page.getByRole('button', { name: 'Run later' }).click();
+  await page.getByRole('textbox', { name: /^Start in/ }).fill('start a run in 3h');
+  const before = Date.now();
+  await page.getByRole('button', { name: 'Schedule run' }).click();
+  await expect(page).toHaveURL(/\/schedules$/);
+  const body = writes.find((write) => write.path === '/schedules')?.body;
+  const delay = Date.parse(String(body?.run_at)) - before;
+  expect(delay).toBeGreaterThanOrEqual(3 * 60 * 60_000);
+  expect(delay).toBeLessThan(3 * 60 * 60_000 + 5000);
+  expect(body).not.toHaveProperty('cron');
 });
 
 test('mobile project navigation and VM storage controls do not overflow', async ({ page }) => {
@@ -498,6 +513,7 @@ test('Activity uses structured commands and filters persisted and live projects'
     completed: ['Updated README'],
     remaining: ['Publish the branch'],
     blockers: ['GitHub denied push'],
+    slowers: ['Cold Rust build took 40 minutes'],
   };
   const executions = [
     { id: 'exec-a', project_id: 'project-a', project_name: 'Package telescope', status: 'running' },
@@ -589,6 +605,8 @@ test('Activity uses structured commands and filters persisted and live projects'
   await page.getByRole('button', { name: 'Activity' }).click();
   await expect(page.getByRole('log')).toContainText('Command failed');
   await expect(page.getByRole('log')).toContainText(report.summary);
+  await expect(page.getByRole('log')).toContainText('Slowers');
+  await expect(page.getByRole('log')).toContainText(report.slowers[0]);
   await expect(page.getByRole('log')).toContainText('Building the utility');
   await expect(page.getByRole('log')).not.toContainText('Continue autonomous work');
   await expect(page.getByRole('log')).toContainText('Connection to the project VM was lost');
@@ -665,15 +683,26 @@ test('mobile appearance stays in the top-right and cycles through all modes', as
   expect(errors).toEqual([]);
 });
 
-test('unsaved changes warn on tabs and navigation and clear after saving', async ({ page }) => {
+test('a long project goal scrolls inside the overview', async ({ page }) => {
   await fixture(page);
+  await page.route('**/api/v1/projects/project-a', (route) =>
+    route.fulfill({ json: { ...project, description: 'Project goal line\n'.repeat(100) } }),
+  );
+  await page.goto('/projects/project-a');
+  const goal = page.locator('.project-goal');
+  await expect(goal).toBeVisible();
+  expect(await goal.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+});
+
+test('unsaved changes warn on tabs and navigation and clear after saving', async ({ page }) => {
+  const { writes } = await fixture(page);
   await page.goto('/projects/project-a');
   await page.getByRole('button', { name: 'Description', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   await page.getByLabel('Project description', { exact: true }).fill('Unsaved description');
   await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
   page.once('dialog', (dialog) => dialog.dismiss());
-  await page.getByRole('button', { name: 'Next run feedback', exact: true }).click();
+  await page.getByRole('button', { name: 'Run instructions', exact: true }).click();
   await expect(page.getByLabel('Project description', { exact: true })).toHaveValue(
     'Unsaved description',
   );
@@ -692,8 +721,17 @@ test('unsaved changes warn on tabs and navigation and clear after saving', async
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText('Changes saved.', { exact: true })).toBeVisible();
   await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Next run feedback', exact: true }).click();
-  await expect(page.getByLabel('Feedback for the next run', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Run instructions', exact: true }).click();
+  await page.getByRole('textbox', { name: /^One-time instructions/ }).fill('Run the rehearsal');
+  await page
+    .getByRole('textbox', { name: /^Persistent instructions/ })
+    .fill('Keep builds reproducible');
+  await page.getByRole('button', { name: 'Save instructions' }).click();
+  await expect(page.getByText('Instructions saved.', { exact: true })).toBeVisible();
+  expect(writes.at(-1)?.body).toEqual({
+    next_run_feedback: 'Run the rehearsal',
+    persistent_instructions: 'Keep builds reproducible',
+  });
 });
 
 test('project creation saves the model and GitHub integration together', async ({ page }) => {
@@ -743,7 +781,7 @@ test('Run preparation has no unsaved warning and dark controls show selection', 
   await page.getByRole('radio', { name: /Graceful stop/ }).check();
   await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
   const now = page.getByRole('button', { name: 'Start now', exact: true });
-  const schedule = page.getByRole('button', { name: 'Save a schedule', exact: true });
+  const schedule = page.getByRole('button', { name: 'Repeat', exact: true });
   await expect(now).toHaveAttribute('aria-pressed', 'true');
   await schedule.click();
   await expect(schedule).toHaveAttribute('aria-pressed', 'true');
@@ -751,7 +789,7 @@ test('Run preparation has no unsaved warning and dark controls show selection', 
   const colors = await page
     .locator('.segmented button')
     .evaluateAll((buttons) => buttons.map((button) => getComputedStyle(button).backgroundColor));
-  expect(colors[0]).not.toBe(colors[1]);
+  expect(colors[0]).not.toBe(colors[2]);
   await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
   let warned = false;
   page.on('dialog', (dialog) => {

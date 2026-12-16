@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 from pydantic_core import to_jsonable_python
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tokendrain.config import Settings
@@ -264,6 +264,7 @@ class Supervisor:
         budget = asyncio.Event()
         turn_cancel = asyncio.Event()
         grace_started = False
+        pending_feedback = project.next_run_feedback
         prior_fingerprint: str | None = None
         prior_progress: str | None = None
         repeats = 0
@@ -617,15 +618,11 @@ class Supervisor:
                                 interrupted = True
                                 continue
                             raise
-                        async with self.sessions.begin() as db:
-                            live_project = await db.get(Project, project_id)
-                            if (
-                                live_project
-                                and live_project.next_run_feedback == project.next_run_feedback
-                            ):
-                                live_project.next_run_feedback = ""
                         report.usage = ReportUsage(start=starting_windows, end=windows)
-                        await self.save_report(execution_id, project_id, report)
+                        await self.save_report(
+                            execution_id, project_id, report, consumed_feedback=pending_feedback
+                        )
+                        pending_feedback = ""
                         if cancel.is_set():
                             raise asyncio.CancelledError
                         if budget.is_set():
@@ -700,6 +697,7 @@ class Supervisor:
                             secrets_rows,
                             report.model_dump(mode="json"),
                             await self.projects.tasks(project_id),
+                            include_feedback=False,
                         )
                 except BudgetReached as error:
                     final = ExecutionState.STOPPED
@@ -841,7 +839,14 @@ class Supervisor:
             runtime_values.clear()
             await self.finish_run(run_id)
 
-    async def save_report(self, execution_id: str, project_id: str, report: RunReport) -> None:
+    async def save_report(
+        self,
+        execution_id: str,
+        project_id: str,
+        report: RunReport,
+        *,
+        consumed_feedback: str = "",
+    ) -> None:
         async with self.sessions.begin() as db:
             await db.execute(text("BEGIN IMMEDIATE"))
             live = await db.get(ProjectExecution, execution_id)
@@ -853,6 +858,12 @@ class Supervisor:
                 row.created_at = utcnow()
             else:
                 db.add(Report(execution_id=execution_id, content=report.model_dump(mode="json")))
+            if consumed_feedback:
+                await db.execute(
+                    update(Project)
+                    .where(Project.id == project_id, Project.next_run_feedback == consumed_feedback)
+                    .values(next_run_feedback="")
+                )
         try:
             async with self.sessions.begin() as db:
                 await db.execute(text("BEGIN IMMEDIATE"))
@@ -881,12 +892,15 @@ class Supervisor:
         secrets: list[SecretEntry],
         previous_report: dict[str, Any] | None = None,
         tasks: list[dict[str, Any]] | None = None,
+        *,
+        include_feedback: bool = True,
     ) -> str:
         context: dict[str, Any] = {
             "project": project.name,
             "description": project.description,
             "kanban": tasks or [],
-            "feedback": project.next_run_feedback,
+            "feedback": project.next_run_feedback if include_feedback else "",
+            "persistent_instructions": project.persistent_instructions,
             "workspace": "/workspace",
             "project_machine": "persistent Linux root filesystem",
             "previous_run": previous_report,
@@ -918,6 +932,7 @@ class Supervisor:
             "there is no currently approved work; do not invent work to consume turns. "
             "Return an honest report after a meaningful work unit, marking "
             "completed when approved work is finished, blocked only when you cannot "
-            "make useful progress. Do not ask for approvals.\n"
+            "make useful progress. Use slowers to report observed bottlenecks that materially "
+            "slowed work while progress was still possible. Do not ask for approvals.\n"
             + json.dumps(to_jsonable_python(context))
         )

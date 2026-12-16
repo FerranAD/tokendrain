@@ -180,7 +180,11 @@ async def test_run_stops_at_completed_turn_budget_boundary(harness: Harness) -> 
     ]
     harness.session.reports = [
         RunReport(summary="Useful work done"),
-        RunReport(summary="Saved checkpoint at budget boundary", status="in_progress"),
+        RunReport(
+            summary="Saved checkpoint at budget boundary",
+            status="in_progress",
+            slowers=["Cold Rust build took 40 minutes"],
+        ),
     ]
     await harness.supervisor.execute(execution, asyncio.Event())
     state = await harness.runs.get(run)
@@ -189,7 +193,31 @@ async def test_run_stops_at_completed_turn_budget_boundary(harness: Harness) -> 
     assert harness.session.closed and not harness.vm.handles
     assert state["executions"][0]["termination_reason"] == "usage_threshold"
     assert state["executions"][0]["report"]["usage"]["end"][0]["used_percent"] == 95
+    assert state["executions"][0]["report"]["slowers"] == ["Cold Rust build took 40 minutes"]
     assert (await harness.storage.usage(project)).vm_path.exists()
+
+
+async def test_project_instructions_across_runs(harness: Harness) -> None:
+    project, _, execution = await harness.run()
+    await harness.projects.patch(
+        project,
+        ProjectPatch(
+            next_run_feedback="Investigate startup time first",
+            persistent_instructions="Keep release builds reproducible",
+        ),
+    )
+    await harness.supervisor.execute(execution, asyncio.Event())
+    first = json.loads(harness.session.prompts[0].split("\n", 1)[1])
+    assert first["feedback"] == "Investigate startup time first"
+    assert first["persistent_instructions"] == "Keep release builds reproducible"
+    assert (await harness.projects.get(project))["next_run_feedback"] == ""
+
+    next_run = await harness.runs.create(RunTemplate(projects=[ProjectConfig(project_id=project)]))
+    harness.session.reports = [RunReport(status="completed", summary="Second run")]
+    await harness.supervisor.execute(next_run["executions"][0]["id"], asyncio.Event())
+    second = json.loads(harness.session.prompts[-1].split("\n", 1)[1])
+    assert second["feedback"] == ""
+    assert second["persistent_instructions"] == first["persistent_instructions"]
 
 
 async def test_unobservable_usage_fails_closed_and_preserves_feedback(harness: Harness) -> None:

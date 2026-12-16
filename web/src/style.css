@@ -177,6 +177,10 @@ code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.project-goal {
+  max-height: 15rem;
+  overflow: auto;
+}
 .positive {
   color: #387550;
 }

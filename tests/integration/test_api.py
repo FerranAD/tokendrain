@@ -191,6 +191,32 @@ async def test_secrets_never_return_values_and_import_is_atomic(
     assert (await client.delete(base + "/TOKEN")).status_code == 204
 
 
+async def test_delayed_schedule_fires_once(api: tuple[httpx.AsyncClient, Application]) -> None:
+    client, services = api
+    project = await new_project(client)
+    due = utcnow() + timedelta(hours=3)
+    payload = {
+        "name": "In three hours",
+        "run_at": due.isoformat(),
+        "run_template": {"projects": [{"project_id": project}]},
+    }
+    response = await client.post("/api/v1/schedules", json=payload)
+    assert response.status_code == 201, response.text
+    schedule = response.json()
+    assert schedule["next_run_at"] == due.isoformat()
+    path = f"/api/v1/schedules/{schedule['id']}"
+    assert (await client.patch(path, json={"enabled": False})).status_code == 200
+    assert (await client.patch(path, json={"enabled": True})).status_code == 200
+    await services.scheduler.tick(due - timedelta(seconds=1))
+    assert (await client.get("/api/v1/runs")).json() == []
+    await services.scheduler.tick(due)
+    await services.scheduler.tick(due + timedelta(days=1))
+    runs = (await client.get("/api/v1/runs")).json()
+    assert len(runs) == 1 and runs[0]["schedule_id"] == schedule["id"]
+    schedule = (await client.get("/api/v1/schedules")).json()[0]
+    assert not schedule["enabled"] and schedule["last_run_at"] == due.isoformat()
+
+
 async def test_schedule_creates_ordinary_run_and_skips_overlap(
     api: tuple[httpx.AsyncClient, Application],
 ):

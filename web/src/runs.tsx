@@ -123,11 +123,18 @@ export function RunsPage() {
   );
 }
 
-export function PrepareRunPage({ selectedProject }: { selectedProject?: string }) {
+export function PrepareRunPage({
+  selectedProject,
+  scheduled = false,
+}: {
+  selectedProject?: string;
+  scheduled?: boolean;
+}) {
   const { go } = useNavigation();
-  const [mode, setMode] = useState<'run' | 'schedule'>('run');
-  const [name, setName] = useState('Daily project work');
-  const [cron, setCron] = useState('0 3 * * *');
+  const [mode, setMode] = useState<'run' | 'later' | 'schedule'>(scheduled ? 'later' : 'run');
+  const [name, setName] = useState('');
+  const [delay, setDelay] = useState('3h');
+  const [cron, setCron] = useState('0 9 * * *');
   const [timezone, setTimezone] = useState(
     Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   );
@@ -136,17 +143,23 @@ export function PrepareRunPage({ selectedProject }: { selectedProject?: string }
       <PageTitle title="Prepare a run" />
       <RunBuilder
         selectedProject={selectedProject}
-        draftContext={{ mode, name, cron, timezone }}
-        submitLabel={mode === 'run' ? 'Start run' : 'Create schedule'}
+        draftContext={{ mode, name, delay, cron, timezone }}
+        submitLabel={
+          mode === 'run' ? 'Start run' : mode === 'later' ? 'Schedule run' : 'Create schedule'
+        }
         onSubmit={async (template, saved) => {
           if (mode === 'run') {
             const result = await mutate<Run>('/runs', 'POST', template);
             saved();
             go(`/runs/${result.id}`);
           } else {
+            const timing =
+              mode === 'later'
+                ? { run_at: new Date(Date.now() + delayMilliseconds(delay)).toISOString() }
+                : { cron };
             await mutate('/schedules', 'POST', {
-              name,
-              cron,
+              name: name.trim() || (mode === 'later' ? 'One-time run' : 'Recurring run'),
+              ...timing,
               timezone,
               enabled: true,
               run_template: template,
@@ -169,13 +182,34 @@ export function PrepareRunPage({ selectedProject }: { selectedProject?: string }
             </button>
             <button
               type="button"
+              className={mode === 'later' ? 'selected' : ''}
+              aria-pressed={mode === 'later'}
+              onClick={() => setMode('later')}
+            >
+              Run later
+            </button>
+            <button
+              type="button"
               className={mode === 'schedule' ? 'selected' : ''}
               aria-pressed={mode === 'schedule'}
               onClick={() => setMode('schedule')}
             >
-              Save a schedule
+              Repeat
             </button>
           </div>
+          {mode === 'later' && (
+            <div className="form-grid top-space">
+              <label>
+                Start in
+                <input value={delay} onChange={(e) => setDelay(e.target.value)} required />
+                <span className="hint">Enter a delay such as 30m, 3h, or 2 days.</span>
+              </label>
+              <label>
+                Schedule name (optional)
+                <input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
+              </label>
+            </div>
+          )}
           {mode === 'schedule' && (
             <ScheduleFields {...{ name, setName, cron, setCron, timezone, setTimezone }} />
           )}
@@ -887,6 +921,41 @@ export function RunPage({ id }: { id: string }) {
   );
 }
 
+function delayMilliseconds(value: string) {
+  const match =
+    /^(?:(?:start\s+(?:a\s+)?run\s+)?in\s+)?(\d+)\s*(m|min(?:ute)?s?|h|hours?|d|days?)$/i.exec(
+      value.trim(),
+    );
+  const unit = match?.[2].toLowerCase()[0];
+  const minutes = Number(match?.[1]) * (unit === 'd' ? 1440 : unit === 'h' ? 60 : 1);
+  if (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 365 * 1440)
+    throw new Error('Enter a delay between 1 minute and 365 days, such as 3h.');
+  return minutes * 60_000;
+}
+
+const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function recurrence(cron: string) {
+  const match = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+(\*|1-5|[0-7])$/.exec(cron.trim());
+  const time = match ? `${match[2].padStart(2, '0')}:${match[1].padStart(2, '0')}` : '09:00';
+  const day = match?.[3];
+  return {
+    time,
+    frequency: day === '*' ? 'daily' : day === '1-5' ? 'weekdays' : day ? 'weekly' : 'custom',
+    weekday: day && /^[0-7]$/.test(day) ? Number(day) % 7 : 1,
+  };
+}
+
+export function scheduleTiming(schedule: Schedule) {
+  if (schedule.run_at) return 'One-time run';
+  const { frequency, time, weekday } = recurrence(schedule.cron);
+  const label =
+    frequency === 'custom'
+      ? `Custom cron · ${schedule.cron}`
+      : `${frequency === 'daily' ? 'Daily' : frequency === 'weekdays' ? 'Weekdays' : `Every ${weekdays[weekday]}`} at ${time}`;
+  return `${label} · ${schedule.timezone}`;
+}
+
 function ScheduleFields({
   name,
   setName,
@@ -902,26 +971,82 @@ function ScheduleFields({
   timezone: string;
   setTimezone: (value: string) => void;
 }) {
+  const { time, weekday, frequency: savedFrequency } = recurrence(cron);
+  const [custom, setCustom] = useState(savedFrequency === 'custom');
+  const frequency = custom ? 'custom' : savedFrequency;
+  function setTiming(nextFrequency: string, nextTime = time, nextDay = weekday) {
+    const [hour, minute] = nextTime.split(':').map(Number);
+    setCron(
+      `${minute} ${hour} * * ${nextFrequency === 'daily' ? '*' : nextFrequency === 'weekdays' ? '1-5' : nextDay}`,
+    );
+  }
   return (
     <div className="top-space">
       <label>
         Schedule name
-        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} required />
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={200}
+          placeholder="Recurring run"
+        />
       </label>
       <div className="form-grid">
         <label>
-          Cron expression
-          <input
-            className="mono"
-            value={cron}
-            onChange={(e) => setCron(e.target.value)}
-            required
-            placeholder="0 3 * * *"
-          />
-          <span className="hint">
-            Minute · hour · day · month · weekday. “0 3 * * *” runs daily at 03:00.
-          </span>
+          Repeat
+          <select
+            value={frequency}
+            onChange={(e) => {
+              const next = e.target.value;
+              setCustom(next === 'custom');
+              if (next !== 'custom') setTiming(next);
+            }}
+          >
+            <option value="daily">Every day</option>
+            <option value="weekdays">Weekdays</option>
+            <option value="weekly">Every week</option>
+            <option value="custom">Custom cron</option>
+          </select>
         </label>
+        {frequency === 'weekly' && (
+          <label>
+            Day of week
+            <select
+              value={weekday}
+              onChange={(e) => setTiming(frequency, time, Number(e.target.value))}
+            >
+              {weekdays.map((day, index) => (
+                <option value={index} key={day}>
+                  {day}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {frequency === 'custom' ? (
+          <label>
+            Cron expression
+            <input
+              className="mono"
+              value={cron}
+              onChange={(e) => setCron(e.target.value)}
+              required
+            />
+            <span className="hint">Minute · hour · day · month · weekday.</span>
+          </label>
+        ) : (
+          <label>
+            Time
+            <input
+              type="time"
+              value={time}
+              onChange={(e) => {
+                if (e.target.value) setTiming(frequency, e.target.value);
+              }}
+              required
+            />
+          </label>
+        )}
         <label>
           Timezone
           <input
@@ -948,7 +1073,7 @@ export function SchedulesPage() {
       <PageTitle
         title="Schedules"
         actions={
-          <Link className="button primary" href="/prepare">
+          <Link className="button primary" href="/prepare?scheduled=1">
             <Icon name="plus" /> New schedule
           </Link>
         }
@@ -964,7 +1089,7 @@ export function SchedulesPage() {
           <Empty
             title="No schedules yet"
             action={
-              <Link className="button" href="/prepare">
+              <Link className="button" href="/prepare?scheduled=1">
                 Prepare a scheduled run
               </Link>
             }
@@ -974,80 +1099,108 @@ export function SchedulesPage() {
         </section>
       ) : (
         <div className="schedule-list">
-          {schedules.data.map((schedule) => (
-            <section className="panel" key={schedule.id}>
-              <div className="row between wrap">
-                <div>
-                  <h2>{schedule.name}</h2>
-                  <p className="small muted">
-                    <code>{schedule.cron}</code> · {schedule.timezone}
-                  </p>
-                </div>
-                <div className="row">
-                  <Badge status={schedule.enabled ? 'enabled' : 'paused'} />
-                  <button
-                    disabled={action.busy}
-                    onClick={() => {
-                      void action.run(() =>
-                        mutate(`/schedules/${schedule.id}`, 'PATCH', {
-                          enabled: !schedule.enabled,
-                        }),
-                      );
-                    }}
-                  >
-                    {schedule.enabled ? 'Pause' : 'Enable'}
-                  </button>
-                  <button onClick={() => setEditing(schedule)}>Edit</button>
-                  <button
-                    className="quiet danger"
-                    disabled={action.busy}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          `Delete schedule “${schedule.name}”? Existing runs will remain.`,
+          {schedules.data.map((schedule) => {
+            const expired = !!schedule.run_at && new Date(schedule.run_at).getTime() <= Date.now();
+            return (
+              <section className="panel" key={schedule.id}>
+                <div className="row between wrap">
+                  <div>
+                    <h2>{schedule.name}</h2>
+                    <p className="small muted">{scheduleTiming(schedule)}</p>
+                  </div>
+                  <div className="row">
+                    <Badge
+                      status={
+                        schedule.enabled
+                          ? 'scheduled'
+                          : schedule.run_at && schedule.last_run_at
+                            ? 'triggered'
+                            : expired
+                              ? 'missed'
+                              : 'paused'
+                      }
+                    />
+                    {(schedule.enabled || !expired) && (
+                      <button
+                        disabled={action.busy}
+                        onClick={() => {
+                          void action.run(() =>
+                            mutate(`/schedules/${schedule.id}`, 'PATCH', {
+                              enabled: !schedule.enabled,
+                            }),
+                          );
+                        }}
+                      >
+                        {schedule.enabled ? 'Pause' : 'Enable'}
+                      </button>
+                    )}
+                    <button onClick={() => setEditing(schedule)}>Edit</button>
+                    <button
+                      className="quiet danger"
+                      disabled={action.busy}
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `Delete schedule “${schedule.name}”? Existing runs will remain.`,
+                          )
                         )
-                      )
-                        void action.run(() => mutate(`/schedules/${schedule.id}`, 'DELETE'));
-                    }}
-                  >
-                    Delete
-                  </button>
+                          void action.run(() => mutate(`/schedules/${schedule.id}`, 'DELETE'));
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </div>
-              </div>
-              <dl className="facts horizontal">
-                <div>
-                  <dt>Next trigger</dt>
-                  <dd>{schedule.enabled ? date(schedule.next_run_at) : 'Paused'}</dd>
+                <dl className="facts horizontal">
+                  <div>
+                    <dt>{schedule.run_at ? 'Scheduled for' : 'Next run'}</dt>
+                    <dd>
+                      {schedule.run_at
+                        ? date(schedule.run_at)
+                        : schedule.enabled
+                          ? date(schedule.next_run_at)
+                          : 'Paused'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Last trigger</dt>
+                    <dd>{date(schedule.last_run_at)}</dd>
+                  </div>
+                  <div>
+                    <dt>Projects</dt>
+                    <dd>{schedule.run_template.projects.length}</dd>
+                  </div>
+                </dl>
+                <div className="stop-chips">
+                  {schedule.run_template.stop_conditions.map((condition, index) => (
+                    <span className="chip" key={index}>
+                      {conditionLabel(condition)}
+                    </span>
+                  ))}
                 </div>
-                <div>
-                  <dt>Last trigger</dt>
-                  <dd>{date(schedule.last_run_at)}</dd>
-                </div>
-                <div>
-                  <dt>Projects</dt>
-                  <dd>{schedule.run_template.projects.length}</dd>
-                </div>
-              </dl>
-              <div className="stop-chips">
-                {schedule.run_template.stop_conditions.map((condition, index) => (
-                  <span className="chip" key={index}>
-                    {conditionLabel(condition)}
-                  </span>
-                ))}
-              </div>
-            </section>
-          ))}
+              </section>
+            );
+          })}
         </div>
       )}
     </>
   );
 }
 
+function localDateTime(value: string) {
+  const instant = new Date(value);
+  return new Date(instant.getTime() - instant.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+}
+
 function ScheduleEditor({ schedule, close }: { schedule: Schedule; close: () => void }) {
   const [name, setName] = useState(schedule.name);
   const [cron, setCron] = useState(schedule.cron);
   const [timezone, setTimezone] = useState(schedule.timezone);
-  const timing = useUnsavedChanges({ name, cron, timezone });
+  const originalDate = schedule.run_at ? localDateTime(schedule.run_at) : '';
+  const [runAt, setRunAt] = useState(originalDate);
+  const timing = { name, cron, timezone, runAt };
   return (
     <>
       <div className="row between">
@@ -1062,23 +1215,46 @@ function ScheduleEditor({ schedule, close }: { schedule: Schedule; close: () => 
       </div>
       <RunBuilder
         initial={schedule.run_template}
-        draftContext={{ name, cron, timezone }}
+        draftContext={timing}
         submitLabel="Save schedule"
         onSubmit={async (template, saved) => {
           await mutate(`/schedules/${schedule.id}`, 'PATCH', {
-            name,
-            cron,
-            timezone,
+            name: name.trim() || (schedule.run_at ? 'One-time run' : 'Recurring run'),
+            ...(schedule.run_at
+              ? runAt !== originalDate
+                ? { run_at: new Date(runAt).toISOString(), enabled: true }
+                : {}
+              : { cron, timezone }),
             run_template: template,
           });
           saved();
-          timing.markSaved();
           close();
         }}
       >
         <section className="panel">
           <h2>Timing</h2>
-          <ScheduleFields {...{ name, setName, cron, setCron, timezone, setTimezone }} />
+          {schedule.run_at ? (
+            <div className="form-grid">
+              <label>
+                Schedule name
+                <input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
+              </label>
+              <label>
+                Run at
+                <input
+                  type="datetime-local"
+                  value={runAt}
+                  onChange={(e) => setRunAt(e.target.value)}
+                  required
+                />
+                <span className="hint">
+                  Times are local. Choosing a new time schedules the run again.
+                </span>
+              </label>
+            </div>
+          ) : (
+            <ScheduleFields {...{ name, setName, cron, setCron, timezone, setTimezone }} />
+          )}
         </section>
       </RunBuilder>
     </>

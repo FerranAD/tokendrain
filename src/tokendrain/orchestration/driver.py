@@ -138,6 +138,13 @@ def report_output_schema() -> dict[str, Any]:
         "completed": text_array,
         "remaining": text_array,
         "blockers": text_array,
+        "slowers": {
+            **text_array,
+            "description": (
+                "Observed bottlenecks that materially slowed work while progress was still "
+                "possible. State the bottleneck and its impact. Use an empty list if none."
+            ),
+        },
         "changes": changes,
         "suggested_next_action": {"type": "string"},
         "task_updates": {

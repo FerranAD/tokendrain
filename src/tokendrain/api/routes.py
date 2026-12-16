@@ -3,6 +3,7 @@ import json
 import secrets
 import time
 from collections.abc import Awaitable, Callable
+from datetime import UTC
 from functools import wraps
 from pathlib import Path
 from typing import Any, cast
@@ -18,6 +19,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from sqlalchemy import delete, func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
 from tokendrain import __version__
@@ -481,23 +483,29 @@ async def schedules(request: Request) -> Any:
         return encoded([columns(row) for row in rows])
 
 
-async def validate_projects(services: Application, template: RunTemplate) -> None:
-    async with services.sessions() as db:
-        for config in template.projects:
-            if not await db.get(Project, config.project_id):
-                raise ValueError(f"Project {config.project_id} does not exist")
+async def validate_projects(db: AsyncSession, template: RunTemplate) -> None:
+    for config in template.projects:
+        if not await db.get(Project, config.project_id):
+            raise ValueError(f"Project {config.project_id} does not exist")
 
 
 @router.post(API + "/schedules", status_code=201)
 async def create_schedule(request: Request, body: ScheduleInput) -> Any:
     services = current(request)
-    await validate_projects(services, body.run_template)
     body.run_template.configured_agent = services.settings.active_agent
+    now = utcnow()
+    run_at = body.run_at.astimezone(UTC) if body.run_at else None
+    if run_at and run_at <= now:
+        raise ValueError("Choose a one-time run date in the future")
     row = Schedule(
-        **body.model_dump(mode="json"),
-        next_run_at=next_occurrence(body.cron, body.timezone, utcnow()),
+        **body.model_dump(exclude={"run_at", "run_template"}),
+        run_at=run_at,
+        run_template=body.run_template.model_dump(mode="json"),
+        next_run_at=run_at or next_occurrence(body.cron, body.timezone, now),
     )
     async with services.sessions.begin() as db:
+        await db.execute(text("BEGIN IMMEDIATE"))
+        await validate_projects(db, body.run_template)
         db.add(row)
     await services.events.publish("schedule.created")
     return encoded(columns(row))
@@ -506,23 +514,29 @@ async def create_schedule(request: Request, body: ScheduleInput) -> Any:
 @router.patch(API + "/schedules/{schedule_id}")
 async def update_schedule(request: Request, schedule_id: str, body: dict[str, Any]) -> Any:
     services = current(request)
-    async with services.sessions() as db:
+    async with services.sessions.begin() as db:
+        await db.execute(text("BEGIN IMMEDIATE"))
         row = await db.get(Schedule, schedule_id)
         if row is None:
             raise LookupError("Schedule not found")
         merged = {key: getattr(row, key) for key in ScheduleInput.model_fields}
-    merged.update(body)
-    values = ScheduleInput.model_validate(merged)
-    if "run_template" in body:
-        values.run_template.configured_agent = services.settings.active_agent
-    await validate_projects(services, values.run_template)
-    async with services.sessions.begin() as db:
-        row = await db.get(Schedule, schedule_id)
-        if row is None:
-            raise LookupError("Schedule not found")
-        for key, value in values.model_dump(mode="json").items():
+        if row.run_at:
+            merged["run_at"] = row.run_at.replace(tzinfo=UTC)
+        values = ScheduleInput.model_validate(merged | body)
+        if "run_template" in body:
+            values.run_template.configured_agent = services.settings.active_agent
+        await validate_projects(db, values.run_template)
+        now = utcnow()
+        run_at = values.run_at.astimezone(UTC) if values.run_at else None
+        if run_at and run_at <= now and (values.enabled or "run_at" in body):
+            raise ValueError("Choose a one-time run date in the future")
+        for key, value in values.model_dump(exclude={"run_at", "run_template"}).items():
             setattr(row, key, value)
-        row.next_run_at = next_occurrence(values.cron, values.timezone, utcnow())
+        if run_at and run_at != merged["run_at"]:
+            row.last_run_at = None
+        row.run_at = run_at
+        row.run_template = values.run_template.model_dump(mode="json")
+        row.next_run_at = run_at or next_occurrence(values.cron, values.timezone, now)
     await services.events.publish("schedule.updated")
     return encoded(columns(row))
 

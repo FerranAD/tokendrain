@@ -3,7 +3,7 @@ import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, EventsProvider, mutate, useAction, useResource, useEvents } from './api';
 import { NewProject, ProjectCards, ProjectPage, ProjectsPage } from './projects';
-import { PrepareRunPage, RunPage, RunsPage, RunTable, SchedulesPage } from './runs';
+import { PrepareRunPage, RunPage, RunsPage, RunTable, SchedulesPage, scheduleTiming } from './runs';
 import { AutomationsPage, AutomationApprovalPage } from './automations';
 import { SettingsPage } from './settings';
 import type { Project, Run, Schedule, SystemInfo, UsageWindow } from './types';
@@ -177,7 +177,11 @@ function Shell({ path, onSignOut }: { path: string; onSignOut: () => void }) {
     content = <RunPage key={route} id={route.split('/')[2]} />;
   else if (route === '/prepare')
     content = (
-      <PrepareRunPage key={path} selectedProject={url.searchParams.get('project') ?? undefined} />
+      <PrepareRunPage
+        key={path}
+        selectedProject={url.searchParams.get('project') ?? undefined}
+        scheduled={url.searchParams.has('scheduled')}
+      />
     );
   else if (route === '/schedules') content = <SchedulesPage />;
   else if (route === '/automations') content = <AutomationsPage />;
@@ -413,9 +417,7 @@ function Dashboard() {
                   <div className="row between schedule-preview" key={schedule.id}>
                     <div>
                       <Link href="/schedules">{schedule.name}</Link>
-                      <p className="tiny muted">
-                        {schedule.cron} · {schedule.timezone}
-                      </p>
+                      <p className="tiny muted">{scheduleTiming(schedule)}</p>
                     </div>
                     <div className="align-right">
                       <Badge status="scheduled" />

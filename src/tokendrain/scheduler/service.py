@@ -1,4 +1,4 @@
-"""Durable cron scheduling; the due occurrence creates an ordinary Run transactionally."""
+"""Durable one-time and recurring schedules that create ordinary Runs transactionally."""
 
 import asyncio
 import logging
@@ -83,9 +83,12 @@ class Scheduler:
                 ).all()
             )
             for schedule in schedules:
-                # Coalesce downtime to one run; advance atomically even when overlap skips it.
+                # Coalesce downtime to one run and consume the occurrence even if it is skipped.
                 due = schedule.next_run_at
-                schedule.next_run_at = next_occurrence(schedule.cron, schedule.timezone, now)
+                if schedule.run_at is not None:
+                    schedule.enabled = False
+                else:
+                    schedule.next_run_at = next_occurrence(schedule.cron, schedule.timezone, now)
                 try:
                     async with db.begin_nested():
                         run_id = await self.creator.create_run_in(

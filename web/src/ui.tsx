@@ -230,6 +230,7 @@ export function ReportView({
     { title: 'Completed', items: report.completed },
     { title: 'Remaining', items: report.remaining },
     { title: 'Blockers', items: report.blockers },
+    { title: 'Slowers', items: report.slowers },
   ];
   return (
     <div className="report">
